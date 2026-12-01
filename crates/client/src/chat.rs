@@ -230,10 +230,14 @@ pub async fn upload_image(web: &Web, to: ChatTarget, bytes: Vec<u8>, file_name: 
         .map_err(|e| format!("Steam's upload answer: {e}"))?;
     let r = begin.get("result").ok_or_else(|| format!("Steam didn't open an upload: {begin}"))?;
     let get = |k: &str| r.get(k).map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string())).filter(|s| !s.is_empty() && s != "null");
-    let (Some(ugcid), Some(timestamp), Some(hmac), Some(host), Some(path)) = (get("ugcid"), get("timestamp"), get("hmac"), get("url_host"), get("url_path")) else {
+    let (Some(ugcid), Some(timestamp), Some(host), Some(path)) = (get("ugcid"), get("timestamp"), get("url_host"), get("url_path")) else {
         return Err(format!("Steam's upload answer is missing parts: {r}"));
     };
-    let https = r.get("use_https").and_then(|v| v.as_bool()).unwrap_or(true);
+    // Steam stopped sending `hmac` (its answer is the slot alone); the
+    // commit goes without it then, like Steam's web chat.
+    let hmac = get("hmac").unwrap_or_default();
+    // `use_https` comes as 1 / 0 (or true / false).
+    let https = r.get("use_https").map(|v| v.as_bool().unwrap_or_else(|| v.as_i64() != Some(0))).unwrap_or(true);
     let mut put = web.http.put(format!("{}://{host}{path}", if https { "https" } else { "http" })).body(bytes);
     for hd in r.get("request_headers").and_then(|v| v.as_array()).into_iter().flatten() {
         let (Some(n), Some(v)) = (hd.get("name").and_then(|x| x.as_str()), hd.get("value").and_then(|x| x.as_str())) else { continue };

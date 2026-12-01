@@ -48,6 +48,7 @@ pub fn draw(bp: &mut BigPicture, ui: &mut Ui, f: &mut Frame, pos: f32) -> f32 {
         Page::Shots(id, i) => shots(bp, ui, f, id, i),
         Page::Settings => super::settings::page(bp, ui, f),
         Page::Friend(id) => friend_page(bp, ui, f, top, id),
+        Page::FriendSearch => friend_search(bp, ui, f, top),
         Page::Chat(to) => super::chat::page(bp, ui, f, to),
         Page::Embedded(page, arg) => super::chat::embedded(bp, ui, f, &page, arg.as_deref()),
         Page::Video(id, i) => video_page(bp, ui, f, id, i),
@@ -60,7 +61,7 @@ pub fn x_hint(bp: &BigPicture) -> Option<String> {
     match bp.page() {
         Page::Tab(Tab::Library) => Some(t!("Change filter").into()),
         Page::Install(_) => Some(t!("Desktop shortcut").into()),
-        Page::Search | Page::Chat(_) | Page::PluginText { .. } => Some(t!("Delete").into()),
+        Page::Search | Page::FriendSearch | Page::Chat(_) | Page::PluginText { .. } => Some(t!("Delete").into()),
         _ => None,
     }
 }
@@ -1327,24 +1328,35 @@ fn downloads(bp: &mut BigPicture, ui: &mut Ui, f: &mut Frame, top: f32) -> f32 {
 
 // ---------- Friends ----------
 
+/// Friends in game first, then online, away, offline.
+fn friend_rank(p: &model::Persona) -> u8 {
+    if p.in_game() {
+        0
+    } else {
+        match p.state {
+            PersonaState::Offline | PersonaState::Invisible => 3,
+            PersonaState::Away | PersonaState::Snooze | PersonaState::Busy => 2,
+            _ => 1,
+        }
+    }
+}
+
 fn friends(bp: &mut BigPicture, ui: &mut Ui, f: &mut Frame, top: f32) -> f32 {
     let s = f.s;
     let mut y = top + 16.0 * s;
     let left = f.view.left() + f.pad;
     let mut list = f.app.state.friend_list();
-    let rank = |p: &model::Persona| {
-        if p.in_game() {
-            0
-        } else {
-            match p.state {
-                PersonaState::Offline | PersonaState::Invisible => 3,
-                PersonaState::Away | PersonaState::Snooze | PersonaState::Busy => 2,
-                _ => 1,
-            }
+    list.sort_by_key(|p| (friend_rank(p), p.display_name().to_lowercase()));
+    let online = list.iter().filter(|p| friend_rank(p) < 3).count();
+    // Finding someone in a long list.
+    if !list.is_empty() {
+        let (_, hit) = button(bp, ui, f, Id::unique("bp-friend-search"), pos2(left, y), 520.0 * s, Some(icons::SEARCH), t!("Search friends"), Kind::Secondary, None);
+        if hit.activated {
+            bp.friend_query.clear();
+            bp.open(Page::FriendSearch, f.now);
         }
-    };
-    list.sort_by_key(|p| (rank(p), p.display_name().to_lowercase()));
-    let online = list.iter().filter(|p| rank(p) < 3).count();
+        y += 72.0 * s + 24.0 * s;
+    }
     let p = ui.painter().clone();
     p.text(pos2(left, y), Align2::LEFT_TOP, t!("{n} of {total} online", n = online, total = list.len()), w::font_medium(22.0 * s), f.t.text_dim);
     y += 56.0 * s;
@@ -1388,6 +1400,77 @@ fn friends(bp: &mut BigPicture, ui: &mut Ui, f: &mut Frame, top: f32) -> f32 {
         empty(bp, ui, f, y, icons::USERS, t!("No friends yet"), t!("Friends you add on Steam show up here."), None);
         return y - top + 500.0 * s;
     }
+    y = friend_grid(bp, ui, f, y, &list);
+    y - top + 20.0 * s
+}
+
+/// Finding a friend: a text box with the on-screen keyboard (a real
+/// keyboard types too), and the friends whose name or nickname has it.
+fn friend_search(bp: &mut BigPicture, ui: &mut Ui, f: &mut Frame, top: f32) -> f32 {
+    let s = f.s;
+    let mut y = top + 16.0 * s;
+    let left = f.view.left() + f.pad;
+    // X deletes, Y types a space (on a controller).
+    if f.x {
+        bp.friend_query.pop();
+    }
+    if f.y {
+        bp.friend_query.push(' ');
+    }
+    let field = Rect::from_min_size(pos2(left, y), vec2((f.view.width() - 2.0 * f.pad).min(1100.0 * s), 84.0 * s));
+    let p = ui.painter().clone();
+    p.rect_filled(field, paint::radius(42.0 * s), Color32::from_black_alpha(120));
+    p.rect_stroke(field, paint::radius(42.0 * s), egui::Stroke::new(2.0 * s, f.t.accent.gamma_multiply(0.7)), egui::StrokeKind::Inside);
+    p.text(pos2(field.left() + 36.0 * s, field.center().y), Align2::LEFT_CENTER, icons::SEARCH, w::font(30.0 * s), f.t.text_dim);
+    let tx = field.left() + 84.0 * s;
+    let typed = if bp.friend_query.is_empty() {
+        p.text(pos2(tx, field.center().y), Align2::LEFT_CENTER, t!("Type a friend's name"), w::font(30.0 * s), f.t.text_faint);
+        Rect::from_min_size(pos2(tx, field.center().y), Vec2::ZERO)
+    } else {
+        let room = field.right() - tx - 40.0 * s;
+        let galley = p.layout_no_wrap(bp.friend_query.clone(), w::font_semibold(32.0 * s), f.t.text);
+        let x = tx - (galley.size().x - room).max(0.0);
+        let rect = Align2::LEFT_CENTER.anchor_size(pos2(x, field.center().y), galley.size());
+        p.with_clip_rect(Rect::from_min_max(pos2(tx, field.top()), pos2(tx + room + 8.0 * s, field.bottom()))).galley(rect.min, galley, f.t.text);
+        rect
+    };
+    let blink = ((f.now * 3.0).sin() as f32 * 0.5 + 0.5).powf(0.6);
+    p.vline(typed.right() + 4.0 * s, (field.center().y - 20.0 * s)..=(field.center().y + 20.0 * s), egui::Stroke::new(3.0 * s, f.t.accent.gamma_multiply(blink)));
+    y += 84.0 * s + 36.0 * s;
+    let mut go = false;
+    match keyboard(bp, ui, f, left, &mut y, t!("Done")) {
+        Some(Key::Char(ch)) => bp.friend_query.push(ch),
+        Some(Key::Del) => {
+            bp.friend_query.pop();
+        }
+        Some(Key::Go) => go = true,
+        None => {}
+    }
+    y += 40.0 * s;
+    if bp.focus.current.is_none() {
+        bp.preferred = Some(Id::unique(("bp-key", 1, 0)));
+    }
+    let q = bp.friend_query.trim().to_lowercase();
+    let mut list: Vec<model::Persona> = f.app.state.friend_list().into_iter().filter(|p| q.is_empty() || p.display_name().to_lowercase().contains(&q) || p.name.to_lowercase().contains(&q)).collect();
+    list.sort_by_key(|p| (friend_rank(p), p.display_name().to_lowercase()));
+    // "Done": on to the first friend found.
+    if let (true, Some(first)) = (go, list.first()) {
+        bp.focus.current = Some(Id::unique(("bp-friend", first.steam_id)));
+    }
+    if list.is_empty() {
+        empty(bp, ui, f, y, icons::USERS, t!("No friends match"), t!("Check the spelling, or try part of the name."), None);
+        return y - top + 500.0 * s;
+    }
+    y = friend_grid(bp, ui, f, y, &list);
+    y - top + 20.0 * s
+}
+
+/// Friends as cards in a grid, from `y`; A opens a friend's page. Answers
+/// where the grid ends.
+fn friend_grid(bp: &mut BigPicture, ui: &mut Ui, f: &mut Frame, y: f32, list: &[model::Persona]) -> f32 {
+    let s = f.s;
+    let left = f.view.left() + f.pad;
+    let rank = friend_rank;
     let width = f.view.width() - 2.0 * f.pad;
     let gap = 24.0 * s;
     let cols = ((width + gap) / (520.0 * s + gap)).floor().max(1.0) as usize;
@@ -1429,8 +1512,7 @@ fn friends(bp: &mut BigPicture, ui: &mut Ui, f: &mut Frame, top: f32) -> f32 {
         }
     }
     let rows = list.len().div_ceil(cols);
-    y += rows as f32 * (card_h + gap);
-    y - top + 20.0 * s
+    y + rows as f32 * (card_h + gap)
 }
 
 /// A friend: who they are, what they play, and what you can do together.

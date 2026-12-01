@@ -178,7 +178,7 @@ impl Extension for Profile {
                 Sub::Groups => self.groups_page(ui, &t, ctx, id, data.mine),
                 Sub::Badges => self.badges_page(ui, &t, ctx, id, &data.name),
                 Sub::Files(k) => self.files_page(ui, &t, ctx, id, k),
-                Sub::Wishlist => self.wishlist_page(ui, &t, ctx),
+                Sub::Wishlist => self.wishlist_page(ui, &t, ctx, id, data.mine),
                 Sub::Inventory => self.inventory_page(ui, &t, ctx, id),
             }
             self.comments(ui, &t, ctx, id, data.mine);
@@ -299,6 +299,10 @@ impl FrameData {
         if id != 0 && !mine && !state.personas.get(&id).is_some_and(|p| !p.name.is_empty()) && ask_once(id, 2) {
             wants.push(Command::LoadPersonas { ids: vec![id] });
         }
+        // Their wishlist's size for the Wishlist link (when it's public).
+        if id != 0 && !mine && !state.user_wishlists.contains_key(&id) && ask_once(id, 9) {
+            wants.push(Command::LoadUserWishlist { steam_id: id });
+        }
         let persona = state.persona(id);
         let info = state.profiles.get(&id).cloned();
         let friend = state.friends.get(&id) == Some(&Relationship::Friend);
@@ -348,7 +352,11 @@ impl FrameData {
             visibility,
             games,
             items: if items > 0 { items.to_string() } else { String::new() },
-            wishlist: if mine { state.wishlist.as_ref().map(|w| w.len().to_string()).unwrap_or_default() } else { String::new() },
+            wishlist: if mine {
+                state.wishlist.as_ref().map(|w| w.len().to_string()).unwrap_or_default()
+            } else {
+                state.user_wishlists.get(&id).and_then(|w| w.as_ref().ok()).map(|w| w.len().to_string()).unwrap_or_default()
+            },
             friends,
             friends_total,
             relationship: state.friends.get(&id).copied().unwrap_or(Relationship::None),
@@ -608,9 +616,7 @@ fn side_column(ui: &mut Ui, t: &Theme, d: &FrameData, here: Here, go: &mut Vec<G
         let files = |what: &str| Go::Nav("profile", Some(format!("{id}/{what}")));
         let sub = |name: &str| Go::Nav("profile", Some(format!("{id}/{name}")));
         let mut links: Vec<(String, String, Here, Go)> = vec![(t!("Games").to_string(), d.games.clone(), Here::Games, sub("games"))];
-        if d.mine {
-            links.push((t!("Wishlist").to_string(), d.wishlist.clone(), Here::Wishlist, sub("wishlist")));
-        }
+        links.push((t!("Wishlist").to_string(), d.wishlist.clone(), Here::Wishlist, sub("wishlist")));
         links.extend([
             (t!("Inventory").to_string(), d.items.clone(), Here::Inventory, sub("inventory")),
             (t!("Screenshots").to_string(), String::new(), Here::Screenshots, files("screenshots")),

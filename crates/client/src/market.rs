@@ -201,6 +201,48 @@ pub fn utc_offset() -> i64 {
 
 /// Every game with items in an account's inventory, read from the
 /// `g_rgAppContextData` list that Steam's inventory page is built from.
+/// Someone else's inventory for one game, from Steam's public endpoint (the
+/// one Steam's inventory page uses). The Steam connection's
+/// `Econ.GetInventoryItemsWithDescriptions` answers AccessDenied for other
+/// people's inventories, public or not, so it only serves your own.
+/// "private" when Steam says so (403).
+pub async fn others_inventory(web: Option<&Web>, steam_id: SteamId, app_id: AppId, context_id: u64, language: &str) -> Result<(Vec<model::InventoryItem>, u32), String> {
+    let plain = reqwest::Client::builder().timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
+    let http = web.map(|w| &w.http).unwrap_or(&plain);
+    let mut items = Vec::new();
+    let mut total = 0;
+    let mut start: Option<u64> = None;
+    // Steam caps a page at 2000 items; stop at a sane total.
+    while items.len() < 20_000 {
+        let mut url = format!("{COMMUNITY}/inventory/{steam_id}/{app_id}/{context_id}?l={language}&count=2000");
+        if let Some(s) = start {
+            url.push_str(&format!("&start_assetid={s}"));
+        }
+        let r = http.get(&url).send().await.map_err(|e| e.to_string())?;
+        match r.status().as_u16() {
+            // Signed in, 403 means private; without a session Steam
+            // refuses every inventory, public ones too.
+            403 if web.is_some() => return Err("private".into()),
+            403 => return Err("Couldn't sign in to Steam Community to read this inventory. Try again in a moment.".into()),
+            429 => return Err("Steam is limiting inventory requests. Try again in a minute.".into()),
+            s if !(200..300).contains(&s) => return Err(format!("Steam answered {s}")),
+            _ => {}
+        }
+        let v: Value = r.json().await.map_err(|e| e.to_string())?;
+        if v.is_null() || v.get("success").is_some_and(|s| s.as_u64() == Some(0) || s.as_bool() == Some(false)) {
+            return Err(if v.get("error").and_then(|e| e.as_str()).is_some_and(|e| e.to_lowercase().contains("private")) || v.is_null() { "private".into() } else { "unavailable".into() });
+        }
+        let (page, next, count) = crate::trade::inventory_page(&v, steam_id);
+        total = total.max(count);
+        items.extend(page);
+        match next {
+            Some(n) => start = Some(n),
+            None => break,
+        }
+    }
+    Ok((items, total))
+}
+
 pub async fn inventory_apps(web: Option<&Web>, steam_id: SteamId) -> (Result<Vec<model::InventoryApp>, String>, Option<model::fees::Rules>) {
     let url = format!("{COMMUNITY}/profiles/{steam_id}/inventory/");
     let resp = match web {

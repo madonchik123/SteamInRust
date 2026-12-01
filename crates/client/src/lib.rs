@@ -276,6 +276,8 @@ pub enum Command {
     /// The game's own Workshop tag groups (for filters).
     LoadWorkshopTags { app_id: AppId, language: String },
     LoadWishlist,
+    /// Someone else's wishlist (shown on their profile when it's public).
+    LoadUserWishlist { steam_id: SteamId },
     WishlistAdd { app_id: AppId },
     /// Your store discovery queue; `rebuild` asks Steam for a fresh one.
     LoadDiscoveryQueue { rebuild: bool },
@@ -465,6 +467,7 @@ impl std::fmt::Debug for Command {
             Command::SyncWorkshop { app_id } => f.debug_struct("SyncWorkshop").field("app_id", app_id).finish(),
             Command::LoadWorkshopTags { app_id, language } => f.debug_struct("LoadWorkshopTags").field("app_id", app_id).field("language", language).finish(),
             Command::LoadWishlist => f.write_str("LoadWishlist"),
+            Command::LoadUserWishlist { steam_id } => f.debug_struct("LoadUserWishlist").field("steam_id", steam_id).finish(),
             Command::WishlistAdd { app_id } => f.debug_struct("WishlistAdd").field("app_id", app_id).finish(),
             Command::WishlistRemove { app_id } => f.debug_struct("WishlistRemove").field("app_id", app_id).finish(),
             Command::WishlistMove { app_id, to } => f.debug_struct("WishlistMove").field("app_id", app_id).field("to", to).finish(),
@@ -674,6 +677,8 @@ pub enum Event {
     WorkshopTags { app_id: AppId, result: Result<Vec<model::WorkshopTagCategory>, String> },
     /// (app id, date added)
     Wishlist(Vec<(AppId, u64)>),
+    /// Someone else's wishlist, or why it can't be shown ("private").
+    UserWishlist { steam_id: SteamId, result: Result<Vec<(AppId, u64)>, String> },
     /// A wishlist change was asked for: shown right away, then corrected by
     /// the [`Event::Wishlist`] that follows if Steam refused it.
     WishlistChanging { app_id: AppId, add: bool },

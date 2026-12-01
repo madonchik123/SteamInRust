@@ -75,6 +75,8 @@ pub struct State {
     pub fee_rules: model::fees::Rules,
     /// Games with inventories, by account.
     pub inventory_apps: HashMap<SteamId, Result<Vec<model::InventoryApp>, String>>,
+    /// Other people's wishlists (app, date added), or why they're hidden.
+    pub user_wishlists: HashMap<SteamId, Result<Vec<(AppId, u64)>, String>>,
     /// Games on profiles (yours and friends'), or why they're hidden.
     pub player_games: HashMap<SteamId, Result<Vec<model::PlayerGame>, String>>,
     /// Your achievements per game: (unlocked, total).
@@ -509,6 +511,9 @@ impl State {
                 }
             }
             Event::Wishlist(w) => self.wishlist = Some(w.clone()),
+            Event::UserWishlist { steam_id, result } => {
+                self.user_wishlists.insert(*steam_id, result.clone());
+            }
             Event::WishlistChanging { app_id, add } => {
                 let list = self.wishlist.get_or_insert_with(Vec::new);
                 list.retain(|(a, _)| a != app_id);

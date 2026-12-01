@@ -17,12 +17,24 @@ const ITEMS_PER_PAGE: usize = 48;
 const WISHES_PER_PAGE: usize = 12;
 
 impl Profile {
-    /// Your wishlist, in Steam's order, as the profile's main column.
-    pub(super) fn wishlist_page(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
-        if ctx.state.wishlist.is_none() && self.lists_requested.insert((ctx.state.steam_id, "wishlist")) {
-            ctx.send(Command::LoadWishlist);
-        }
-        let list = ctx.state.wishlist.clone();
+    /// A wishlist (yours, or someone's public one), in Steam's order, as the
+    /// profile's main column.
+    pub(super) fn wishlist_page(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: SteamId, mine: bool) {
+        let (list, hidden) = if mine {
+            if ctx.state.wishlist.is_none() && self.lists_requested.insert((id, "wishlist")) {
+                ctx.send(Command::LoadWishlist);
+            }
+            (ctx.state.wishlist.clone(), None)
+        } else {
+            if !ctx.state.user_wishlists.contains_key(&id) && self.lists_requested.insert((id, "wishlist")) {
+                ctx.send(Command::LoadUserWishlist { steam_id: id });
+            }
+            match ctx.state.user_wishlists.get(&id) {
+                Some(Ok(l)) => (Some(l.clone()), None),
+                Some(Err(e)) => (Some(Vec::new()), Some(e.clone())),
+                None => (None, None),
+            }
+        };
         // Names for games that aren't in your library.
         if let Some(list) = &list {
             let unknown: Vec<AppId> = list.iter().map(|(a, _)| *a).filter(|a| ctx.state.app_name(*a).is_none() && self.names_asked.insert(*a)).collect();
@@ -35,8 +47,18 @@ impl Profile {
         let mut full = false;
         section(ui, t, t!("Wishlist"), &note, |ui| {
             let Some(list) = &list else { return super::loading_rows(ui, t, 4, t.dense(64.0)) };
+            if let Some(e) = &hidden {
+                let private = e == "private";
+                w::empty(ui, t, icons::LOCK_SIMPLE, if private { t!("This wishlist is private") } else { t!("Couldn't load the wishlist") }, &if private { String::new() } else { i18n::tr_dyn(e).to_string() });
+                return;
+            }
             if list.is_empty() {
-                w::empty(ui, t, icons::HEART, t!("Your wishlist is empty"), t!("Add games from their store pages and you'll be told when they go on sale."));
+                if mine {
+                    w::empty(ui, t, icons::HEART, t!("Your wishlist is empty"), t!("Add games from their store pages and you'll be told when they go on sale."));
+                } else {
+                    // Steam answers a hidden wishlist as an empty one.
+                    w::empty(ui, t, icons::HEART, t!("Nothing to show"), t!("This wishlist is empty, or only its owner can see it."));
+                }
                 return;
             }
             let pages = list.len().div_ceil(WISHES_PER_PAGE).max(1);
@@ -60,9 +82,11 @@ impl Profile {
             if let Some(p) = pager(ui, t, self.list_page, pages) {
                 self.list_page = p;
             }
-            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                full = w::button(ui, t, Some(icons::STOREFRONT), t!("Open the wishlist in the store"), w::Kind::Secondary, w::Size::Md).clicked();
-            });
+            if mine {
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    full = w::button(ui, t, Some(icons::STOREFRONT), t!("Open the wishlist in the store"), w::Kind::Secondary, w::Size::Md).clicked();
+                });
+            }
         });
         if let Some(app) = open {
             ctx.act(crate::shell::game_page(ctx.state, app));

@@ -1229,6 +1229,7 @@ async fn online(
                     });
                 }
                 Some(Command::LoadWishlist) => st.load_wishlist(sink),
+                Some(Command::LoadUserWishlist { steam_id }) => st.load_user_wishlist(steam_id, sink),
                 Some(Command::WishlistAdd { app_id }) => st.wishlist_change(app_id, true, sink),
                 Some(Command::LoadDiscoveryQueue { rebuild }) => {
                     let (conn, sink, country) = (st.conn.clone(), sink.clone(), st.country.clone());
@@ -2277,6 +2278,21 @@ impl Online {
         tokio::spawn(sync_installed(conn, me, cell, root, app_id, items, sink));
     }
 
+    /// Someone's wishlist: the same service as yours, with their ID (Steam
+    /// answers for public wishlists).
+    fn load_user_wishlist(&self, steam_id: SteamId, sink: &Sink) {
+        let (conn, sink) = (self.conn.clone(), sink.clone());
+        tokio::spawn(async move {
+            use proto::webui::*;
+            let result = match conn.call::<_, CWishlistGetWishlistResponse>("Wishlist.GetWishlist#1", &CWishlistGetWishlistRequest { steamid: Some(steam_id) }).await {
+                Ok(r) => Ok(wishlist_in_order(&r.items)),
+                Err(net::Error::EResult(code, _)) if code == eresult::ACCESS_DENIED => Err("private".to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            sink(Event::UserWishlist { steam_id, result });
+        });
+    }
+
     fn load_wishlist(&self, sink: &Sink) {
         let (conn, sink, me) = (self.conn.clone(), sink.clone(), self.me);
         tokio::spawn(async move {
@@ -2520,6 +2536,23 @@ impl Online {
     }
 
     fn load_inventory(&self, steam_id: SteamId, app_id: AppId, context_id: u64, language: String, sink: &Sink) {
+        // Someone else's: Steam's public inventory endpoint (the connection's
+        // service says AccessDenied for any other account, so public
+        // inventories looked private).
+        if steam_id != self.me {
+            self.with_web(sink, move |web, sink| async move {
+                let mut inv = model::Inventory { steam_id, app_id, context_id, ..Default::default() };
+                match crate::market::others_inventory(web.as_deref().ok(), steam_id, app_id, context_id, &language).await {
+                    Ok((items, total)) => {
+                        inv.total = total.max(items.len() as u32);
+                        inv.items = items;
+                    }
+                    Err(e) => inv.error = Some(e),
+                }
+                sink(Event::Inventory(inv));
+            });
+            return;
+        }
         let (conn, sink) = (self.conn.clone(), sink.clone());
         tokio::spawn(async move {
             let mut inv = model::Inventory { steam_id, app_id, context_id, ..Default::default() };

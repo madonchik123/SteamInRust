@@ -54,6 +54,34 @@ pub async fn offers(web: &Web, language: &str) -> Result<TradeOffers, String> {
     Ok(parse(&v))
 }
 
+/// One page of someone's inventory from Steam's public endpoint
+/// (`steamcommunity.com/inventory/<id>/<app>/<context>`): its items, whether
+/// there are more and the last asset (where the next page starts), and the
+/// total. Same `assets` + `descriptions` shape as trade offers.
+pub(crate) fn inventory_page(v: &Value, owner: SteamId) -> (Vec<InventoryItem>, Option<u64>, u32) {
+    let mut info: HashMap<(u64, u64, u64), &Value> = HashMap::new();
+    for d in v.get("descriptions").and_then(|d| d.as_array()).into_iter().flatten() {
+        info.insert((field(d, "appid"), field(d, "classid"), field(d, "instanceid")), d);
+    }
+    let items = v
+        .get("assets")
+        .and_then(|a| a.as_array())
+        .into_iter()
+        .flatten()
+        .map(|a| {
+            let mut it = item(a, &info).item;
+            // Item links name their owner and asset, like Steam's page fills in.
+            for (_, link) in it.actions.iter_mut() {
+                *link = link.replace("%owner_steamid%", &owner.to_string()).replace("%assetid%", &it.asset_id.to_string());
+            }
+            it
+        })
+        .collect();
+    let more = v.get("more_items").is_some_and(|m| m.as_bool().unwrap_or(false) || m.as_u64() == Some(1));
+    let next = Some(field(v, "last_assetid")).filter(|a| more && *a != 0);
+    (items, next, field(v, "total_inventory_count") as u32)
+}
+
 /// Read Steam's `GetTradeOffers` answer.
 pub fn parse(v: &Value) -> TradeOffers {
     let r = v.get("response").unwrap_or(v);
@@ -126,6 +154,7 @@ fn item(a: &Value, info: &HashMap<(u64, u64, u64), &Value>) -> TradeItem {
             .flatten()
             .map(|t| (text(t, "localized_category_name"), text(t, "localized_tag_name"), color(t, "color")))
             .collect();
+        item.actions = d.get("actions").and_then(|l| l.as_array()).into_iter().flatten().map(|x| (text(x, "name"), text(x, "link"))).filter(|(n, l)| !n.is_empty() && !l.is_empty()).collect();
     }
     TradeItem { app_id, item, missing: a.get("missing").and_then(|b| b.as_bool()).unwrap_or(false) }
 }
@@ -237,6 +266,26 @@ pub fn parse_link(link: &str) -> Option<(SteamId, Option<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Someone's inventory page from Steam's public endpoint.
+    #[test]
+    fn reads_a_public_inventory_page() {
+        let v = json!({
+            "assets": [{"appid": 730, "contextid": "2", "assetid": "111", "classid": "9", "instanceid": "0", "amount": "1"}],
+            "descriptions": [{"appid": 730, "classid": "9", "instanceid": "0", "name": "AK-47 | Redline", "type": "Rifle", "icon_url": "abc",
+                "tradable": 1, "marketable": 1, "market_hash_name": "AK-47 | Redline (Field-Tested)",
+                "actions": [{"link": "steam://rungame/730/76561202255233023/+csgo_econ_action_preview%20S%owner_steamid%A%assetid%D1", "name": "Inspect in Game..."}]}],
+            "total_inventory_count": 5, "more_items": 1, "last_assetid": "111", "success": 1
+        });
+        let (items, next, total) = inventory_page(&v, 76561197960265729);
+        assert_eq!((items.len(), next, total), (1, Some(111), 5));
+        let it = &items[0];
+        assert_eq!((it.asset_id, it.name.as_str(), it.tradable, it.marketable), (111, "AK-47 | Redline", true, true));
+        assert!(it.actions[0].1.contains("S76561197960265729A111D1"), "{:?}", it.actions);
+        // The last page says so.
+        let (_, next, _) = inventory_page(&json!({"assets": [], "descriptions": [], "more_items": 0, "success": 1}), 1);
+        assert_eq!(next, None);
+    }
 
     #[test]
     fn reads_offers_with_their_items() {

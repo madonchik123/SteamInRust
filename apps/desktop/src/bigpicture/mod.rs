@@ -69,6 +69,8 @@ pub enum Page {
     Settings,
     /// A friend: message, join, invite, profile.
     Friend(SteamId),
+    /// Finding a friend by name (on-screen keyboard).
+    FriendSearch,
     /// A conversation with a friend, or a room of a group chat.
     Chat(client::ChatTarget),
     /// A Workshop, community or profile page from the normal window.
@@ -133,6 +135,8 @@ pub struct BigPicture {
     // Search (on-screen keyboard).
     query: String,
     query_changed: f64,
+    /// Finding a friend: what's typed.
+    friend_query: String,
     submitted: String,
     cyrillic: bool,
     /// Chat: the message being typed, Enter pressed on a real keyboard, and
@@ -174,7 +178,10 @@ impl BigPicture {
             ..Default::default()
         };
         // `--bp-page=store:<app>|game:<app>|install:<app>|shots:<app>|search|
+        // friendsearch:<typed>|
         // chat:<steam id>|library` opens a page right away (previews and checks).
+        // What follows the colon, as text (`friendsearch:cor`).
+        let id_text = |arg: &str| arg.split_once(':').map(|(_, v)| v.to_string()).unwrap_or_default();
         if let Some(arg) = std::env::args().find_map(|a| a.strip_prefix("--bp-page=").map(String::from)) {
             let (kind, id) = arg.split_once(':').unwrap_or((arg.as_str(), ""));
             let wide: u64 = id.parse().unwrap_or(0);
@@ -192,6 +199,11 @@ impl BigPicture {
                 "search" => {
                     bp.tab = Tab::Store;
                     bp.stack.push(Page::Search);
+                }
+                "friendsearch" => {
+                    bp.tab = Tab::Friends;
+                    bp.friend_query = id_text(&arg);
+                    bp.stack.push(Page::FriendSearch);
                 }
                 "chat" => {
                     bp.tab = Tab::Friends;
@@ -435,7 +447,8 @@ impl BigPicture {
         let chat = matches!(page, Page::Chat(_));
         let sheet_open = self.chat.sheet.is_some();
         let plugin_text = matches!(page, Page::PluginText { .. });
-        let typing = (page == Page::Search || chat || plugin_text) && self.menu.is_none() && !sheet_open;
+        let friend_search = page == Page::FriendSearch;
+        let typing = (page == Page::Search || friend_search || chat || plugin_text) && self.menu.is_none() && !sheet_open;
         let mut submit = false;
         // A page from the normal window with a text box in use: the keys are
         // that box's, except Esc, which leaves it.
@@ -468,6 +481,8 @@ impl BigPicture {
                 &mut self.message
             } else if plugin_text {
                 &mut self.plugins.text
+            } else if friend_search {
+                &mut self.friend_query
             } else {
                 &mut self.query
             };
@@ -833,7 +848,7 @@ impl BigPicture {
             p.text(pos2(x, bar.center().y), Align2::LEFT_CENTER, label, w::font_medium(19.0 * s), t.text_dim);
             let (glyph, round) = match (press, pad_mode, self.page()) {
                 // Typing: X is a letter, Backspace deletes.
-                (Press::X, false, Page::Search | Page::Chat(_) | Page::PluginText { .. }) => ("Backspace", false),
+                (Press::X, false, Page::Search | Page::FriendSearch | Page::Chat(_) | Page::PluginText { .. }) => ("Backspace", false),
                 _ => glyph_for(*press, pad_mode),
             };
             let fl = flash.filter(|(fp, _)| fp == press).map(|(_, at)| 1.0 - ((f.now - at) / 0.3) as f32).unwrap_or(0.0);
