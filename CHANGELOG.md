@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.18.0](https://github.com/madonchik123/SteamInRust/compare/v0.17.1...v0.18.0) (2026-12-01)
+
+
+### New
+
+* friend search in Big Picture ([5305814](https://github.com/madonchik123/SteamInRust/commit/53058143874039317b3575a38ef54635878afb66))
+* wishlists on friends' profiles ([5305814](https://github.com/madonchik123/SteamInRust/commit/53058143874039317b3575a38ef54635878afb66))
+
+
+### Fixes
+
+* pending gifts show their name, sender and accept buttons ([5305814](https://github.com/madonchik123/SteamInRust/commit/53058143874039317b3575a38ef54635878afb66))
+* Proton, runtimes and other Steam tools hidden from the library unless asked for ([5305814](https://github.com/madonchik123/SteamInRust/commit/53058143874039317b3575a38ef54635878afb66))
+* public inventories of other people no longer show as private ([5305814](https://github.com/madonchik123/SteamInRust/commit/53058143874039317b3575a38ef54635878afb66))
+* quotes use Steam's own form, shown with the author everywhere ([5305814](https://github.com/madonchik123/SteamInRust/commit/53058143874039317b3575a38ef54635878afb66))
+* sending pictures in chat works with Steam's current upload answer ([5305814](https://github.com/madonchik123/SteamInRust/commit/53058143874039317b3575a38ef54635878afb66))
+* Steam DRM games (Tekken 8) start through the official Steam client ([5305814](https://github.com/madonchik123/SteamInRust/commit/53058143874039317b3575a38ef54635878afb66))
+* tray menu and overlay drawn in place on old Intel drivers with the Windows title bar on ([5305814](https://github.com/madonchik123/SteamInRust/commit/53058143874039317b3575a38ef54635878afb66))
+
 ## [0.17.1](https://github.com/madonchik123/SteamInRust/compare/v0.17.0...v0.17.1) (2026-11-28)
 
 
