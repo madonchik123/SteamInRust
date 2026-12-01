@@ -3420,3 +3420,6 @@
 "Window" = "Ventana"
 "Use the Windows title bar" = "Usar la barra de título de Windows"
 "If the window looks shifted, with a black stripe at the top and left, or clicks land in the wrong place, turn this on. Takes effect the next time SteamInRust starts." = "Si la ventana se ve desplazada, con una franja negra arriba y a la izquierda, o los clics caen en otro sitio, actívalo. Se aplica la próxima vez que se inicie SteamInRust."
+"Runs through Steam (DRM)" = "Se inicia con Steam (DRM)"
+"Its copy protection needs the official Steam client: it starts through Steam, which opens in the background." = "Su protección anticopia necesita el cliente oficial de Steam: se inicia con Steam, que se abre en segundo plano."
+"Protected by Steam's DRM, which only the official Steam client can answer, so it can't run through Wine here" = "Protegido por el DRM de Steam, al que solo puede responder el cliente oficial de Steam, así que aquí no puede ejecutarse con Wine"

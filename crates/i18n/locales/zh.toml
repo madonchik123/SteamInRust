@@ -3420,3 +3420,6 @@
 "Window" = "窗口"
 "Use the Windows title bar" = "使用 Windows 标题栏"
 "If the window looks shifted, with a black stripe at the top and left, or clicks land in the wrong place, turn this on. Takes effect the next time SteamInRust starts." = "如果窗口看起来有偏移，顶部和左侧有黑边，或者点击位置不对，请打开此项。下次启动 SteamInRust 时生效。"
+"Runs through Steam (DRM)" = "通过 Steam 启动（DRM）"
+"Its copy protection needs the official Steam client: it starts through Steam, which opens in the background." = "它的防拷贝保护需要官方 Steam 客户端：游戏会通过在后台打开的 Steam 启动。"
+"Protected by Steam's DRM, which only the official Steam client can answer, so it can't run through Wine here" = "受 Steam DRM 保护，只有官方 Steam 客户端能应答，因此无法在这里通过 Wine 运行"

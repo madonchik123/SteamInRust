@@ -615,32 +615,73 @@ pub fn parse_gifts(html: &str) -> Vec<PendingGift> {
         }
         String::new()
     }
-    let mut out: Vec<PendingGift> = Vec::new();
+    /// The first heading's text (the gift's name when no class says so).
+    fn first_heading(block: &str) -> String {
+        for tag in ["<h1", "<h2", "<h3"] {
+            let Some(at) = block.find(tag) else { continue };
+            let Some(open) = block[at..].find('>') else { continue };
+            let start = at + open + 1;
+            let Some(end) = block[start..].find("</h") else { continue };
+            let text = crate::hub::decode(&crate::hub::strip_tags(&block[start..start + end])).split_whitespace().collect::<Vec<_>>().join(" ");
+            if !text.is_empty() {
+                return text;
+            }
+        }
+        String::new()
+    }
+    /// A profile link's SteamID and text (who sent it, when the decline
+    /// button doesn't say).
+    fn profile_link(block: &str) -> Option<(SteamId, String)> {
+        let at = block.find("/profiles/")?;
+        let digits: String = block[at + 10..].chars().take_while(char::is_ascii_digit).collect();
+        let id = digits.parse().ok().filter(|id| *id > 76561197960265728)?;
+        let start = at + block[at..].find('>')? + 1;
+        let end = start + block[start..].find("</a")?;
+        Some((id, crate::hub::decode(&crate::hub::strip_tags(&block[start..end])).trim().to_string()))
+    }
+    // A gift is spread over several elements whose ids start with
+    // `pending_gift_<id>` (the gift, its parts, its dialogs): read them
+    // together. Keeping only the first (an empty wrapper) lost the name,
+    // the sender and the buttons.
+    let mut blocks: Vec<(String, String)> = Vec::new();
     for part in html.split("id=\"pending_gift_").skip(1) {
         let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
-        let Ok(id) = digits.parse::<u64>() else { continue };
-        if out.iter().any(|g| g.id == id) {
+        if digits.parse::<u64>().is_err() {
             continue;
         }
-        let block = part.replace("&#39;", "'").replace("&quot;", "\"");
-        let of_this = |args: &Vec<&str>| args.first().is_some_and(|a| *a == digits);
-        let sender = call_args(&block, "ShowDeclineGiftOptions").iter().find(|a| of_this(a)).and_then(|a| a.get(1)?.parse().ok()).unwrap_or(0);
-        let accepts = call_args(&block, "DoAcceptGift");
+        let text = part.replace("&#39;", "'").replace("&quot;", "\"");
+        match blocks.iter_mut().find(|(d, _)| *d == digits) {
+            Some((_, all)) => all.push_str(&text),
+            None => blocks.push((digits, text)),
+        }
+    }
+    let mut out: Vec<PendingGift> = Vec::new();
+    for (digits, block) in &blocks {
+        let Ok(id) = digits.parse::<u64>() else { continue };
+        let of_this = |args: &Vec<&str>| args.first().is_some_and(|a| *a == digits.as_str());
+        let link = profile_link(block);
+        let sender = call_args(block, "ShowDeclineGiftOptions").iter().find(|a| of_this(a)).and_then(|a| a.get(1)?.parse().ok()).or(link.as_ref().map(|l| l.0)).unwrap_or(0);
+        let accepts = call_args(block, "DoAcceptGift");
         let accept = |wanted: [&str; 2]| accepts.iter().any(|a| of_this(a) && a.get(1).is_some_and(|x| wanted.contains(x)));
+        // "Accept gift" opening Steam's choice (add to library, or keep in
+        // the inventory) means both are offered.
+        let offered = !accepts.iter().any(of_this) && call_args(block, "ShowAcceptGiftOptions").iter().any(of_this);
         let image = block.find("<img").and_then(|i| {
             let tag = &block[i..];
             let s = tag.find("src=\"")? + 5;
             Some(tag[s..s + tag[s..].find('"')?].to_string())
         });
+        let name = text_of(block, &["gift_name", "pending_gift_title", "gift_title", "giftname", "pending_gift_name"]);
+        let sender_name = text_of(block, &["gift_sender", "persona", "sender_name"]);
         out.push(PendingGift {
             id,
-            name: text_of(&block, &["gift_name", "pending_gift_title", "gift_title", "giftname"]),
+            name: if name.is_empty() { first_heading(block) } else { name },
             sender,
-            sender_name: text_of(&block, &["gift_sender", "persona", "sender_name"]),
-            message: text_of(&block, &["gift_message", "gift_note", "giftmessage"]),
+            sender_name: if sender_name.is_empty() { link.map(|l| l.1).unwrap_or_default() } else { sender_name },
+            message: text_of(block, &["gift_message", "gift_note", "giftmessage"]),
             image: image.filter(|s| s.starts_with("https://")).unwrap_or_default(),
-            can_add_to_library: accept(["true", "1"]),
-            can_keep_in_inventory: accept(["false", "0"]),
+            can_add_to_library: offered || accept(["true", "1"]),
+            can_keep_in_inventory: offered || accept(["false", "0"]),
         });
     }
     out
@@ -831,6 +872,26 @@ mod tests {
         assert_eq!(g[0].image, "https://cdn.example/capsule.jpg");
         assert_eq!((g[1].id, g[1].name.as_str(), g[1].can_add_to_library, g[1].can_keep_in_inventory), (222, "", true, false));
         assert!(parse_gifts("<div>no gifts</div>").is_empty());
+    }
+
+    /// A gift spread over several `pending_gift_<id>…` elements (an empty
+    /// wrapper first), its name in a heading, the sender only as a profile
+    /// link, and "Accept gift" opening Steam's choice dialog.
+    #[test]
+    fn reads_a_gift_split_over_several_elements() {
+        let html = r#"<div id="pending_gift_333" class="pending_gift"></div>
+        <div id="pending_gift_333_leftcol"><img src="https://cdn.example/header.jpg"></div>
+        <div id="pending_gift_333_rightcol">
+          <h2>Hollow Knight</h2>
+          <p>From <a href="https://steamcommunity.com/profiles/76561197960265731">Corro</a></p>
+          <div class="btn_green_white_innerfade" onclick="ShowAcceptGiftOptions( '333' );"><span>Accept gift</span></div>
+        </div>"#;
+        let g = parse_gifts(html);
+        assert_eq!(g.len(), 1, "one gift, not one per piece");
+        assert_eq!((g[0].id, g[0].name.as_str()), (333, "Hollow Knight"));
+        assert_eq!((g[0].sender, g[0].sender_name.as_str()), (76561197960265731, "Corro"));
+        assert_eq!(g[0].image, "https://cdn.example/header.jpg");
+        assert!(g[0].can_add_to_library && g[0].can_keep_in_inventory, "the choice dialog offers both");
     }
 
     #[test]

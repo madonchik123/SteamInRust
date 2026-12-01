@@ -1126,6 +1126,10 @@ impl Library {
     /// Whether a game passes the advanced filters.
     fn adv_match(&self, state: &client::State, e: &Entry) -> bool {
         let f = &self.adv;
+        // Tools (Proton, runtimes, servers…) only when asked for, like Steam.
+        if e.owned.is_some_and(|o| o.is_tool()) && !f.kinds.iter().any(|k| k == "tool" || k == "config") {
+            return false;
+        }
         if f.count() == 0 {
             return true;
         }

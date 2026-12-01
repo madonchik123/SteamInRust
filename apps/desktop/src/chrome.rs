@@ -57,6 +57,62 @@ pub fn save_windows_frame(on: bool) {
     }
 }
 
+/// With the Windows title bar chosen, our other frameless windows (the tray
+/// menu, the overlay, the launch pop-up) become plain pop-up windows. winit
+/// keeps a frameless window's title-bar styles and only hides the frame;
+/// the old Intel drivers of #154 place the picture by those styles, so
+/// those windows were drawn shifted by a title bar and a frame. Pop-ups
+/// never needed resizing or snapping. winit sets its styles again now and
+/// then (showing, mouse passthrough), so this runs every few frames.
+#[cfg(windows)]
+pub fn fix_frameless_windows() {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    if !WINDOWS_FRAME.load(Ordering::Relaxed) {
+        return;
+    }
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(200)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    unsafe extern "system" fn each(hwnd: HWND, _: LPARAM) -> i32 {
+        unsafe {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != std::process::id() {
+                return 1;
+            }
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+            if style & WS_CAPTION != WS_CAPTION {
+                return 1;
+            }
+            // Frameless the winit way: the drawing area is the whole window
+            // (a framed window's is smaller by its title bar and edges).
+            let (mut win, mut client): (RECT, RECT) = (std::mem::zeroed(), std::mem::zeroed());
+            if GetWindowRect(hwnd, &mut win) == 0 || GetClientRect(hwnd, &mut client) == 0 {
+                return 1;
+            }
+            let frameless = client.right >= (win.right - win.left) - 1 && client.bottom >= (win.bottom - win.top) - 2;
+            if frameless {
+                let plain = (style & !(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MAXIMIZEBOX | WS_MINIMIZEBOX)) | WS_POPUP;
+                SetWindowLongPtrW(hwnd, GWL_STYLE, plain as isize);
+                SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            }
+            1
+        }
+    }
+    unsafe {
+        EnumWindows(Some(each), 0);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn fix_frameless_windows() {}
+
 /// A window with our own title bar: no system frame on Windows (unless the
 /// player chose the Windows one); on macOS the system frame with a
 /// see-through title bar over our content.

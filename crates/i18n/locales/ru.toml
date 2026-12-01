@@ -3420,3 +3420,6 @@
 "Window" = "Окно"
 "Use the Windows title bar" = "Использовать заголовок окна Windows"
 "If the window looks shifted, with a black stripe at the top and left, or clicks land in the wrong place, turn this on. Takes effect the next time SteamInRust starts." = "Если окно выглядит сдвинутым, с чёрной полосой сверху и слева, или щелчки попадают не туда, включите это. Начнёт действовать при следующем запуске SteamInRust."
+"Runs through Steam (DRM)" = "Запускается через Steam (DRM)"
+"Its copy protection needs the official Steam client: it starts through Steam, which opens in the background." = "Его защите от копирования нужен официальный клиент Steam: игра запускается через Steam, который откроется в фоне."
+"Protected by Steam's DRM, which only the official Steam client can answer, so it can't run through Wine here" = "Защищена DRM Steam, на которую может ответить только официальный клиент Steam, поэтому здесь она не запустится через Wine"

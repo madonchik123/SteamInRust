@@ -382,6 +382,13 @@ impl OwnedApp {
         self.kind == "dlc"
     }
 
+    /// Steam's tools (Proton, the Steam Linux Runtime, redistributables,
+    /// SDKs, dedicated servers): Steam's library hides them unless you ask
+    /// for Tools.
+    pub fn is_tool(&self) -> bool {
+        matches!(self.kind.as_str(), "tool" | "config")
+    }
+
     /// Can it be installed and played on this computer's system? Like
     /// Steam: from the app's own system list, else its launch options;
     /// unknown counts as yes.

@@ -56,6 +56,11 @@ pub fn mode(app: &OwnedApp, install_dir: &Path) -> LaunchMode {
     let Some(is64) = exe_bitness(&exe) else {
         return LaunchMode::NoSteam { reason: "game file not found".into() };
     };
+    // Steam's DRM wrapper asks the official client before the game starts
+    // ("Application load error 3:0000065432" otherwise, #164).
+    if cfg!(windows) && has_steam_drm(&exe) {
+        return LaunchMode::OfficialSteam { anti_cheat: STEAM_DRM.into() };
+    }
     if steamclient_dll(is64).is_none() {
         return LaunchMode::NoSteam { reason: missing_steamclient(is64).into() };
     }
@@ -80,6 +85,9 @@ fn compat_mode(app: &OwnedApp, install_dir: &Path, os: &str, cfg: &crate::compat
     let Some(is64) = pe_is_64bit(&exe) else {
         return LaunchMode::Unsupported { reason: "game file not found".into() };
     };
+    if has_steam_drm(&exe) {
+        return LaunchMode::Unsupported { reason: STEAM_DRM_ON_MAC.into() };
+    }
     let dll = crate::compat::windows_dll();
     let steam = dll.is_some_and(|d| is64 || crate::compat::dll32_beside(&d).is_file());
     LaunchMode::Compat { runner: runner.name, steam }
@@ -296,6 +304,47 @@ fn plist_string(path: &Path, key: &str) -> Option<String> {
 }
 
 /// 64-bit Windows executable? `None` if unreadable or not a PE file.
+/// What [`LaunchMode::OfficialSteam`] names for a game protected by Steam's
+/// DRM wrapper (the screens say "DRM" instead of "anti-cheat" for it).
+pub const STEAM_DRM: &str = "Steam DRM";
+
+/// Why a Steam DRM game's Windows version can't start on a Mac.
+pub const STEAM_DRM_ON_MAC: &str = "Protected by Steam's DRM, which only the official Steam client can answer, so it can't run through Wine here";
+
+/// Is `exe` wrapped in Steam's DRM (SteamStub)? Such programs have a
+/// `.bind` section: the wrapper, which checks with the official Steam
+/// client before the game itself starts and stops with "Application load
+/// error 3:0000065432" when it can't. Only Valve's client can answer it;
+/// SteamInRust leaves the protection alone and hands these games to Steam.
+pub fn has_steam_drm(path: &Path) -> bool {
+    pe_section_names(path).is_some_and(|names| names.iter().any(|n| n == ".bind"))
+}
+
+/// The names of a Windows program's sections.
+fn pe_section_names(path: &Path) -> Option<Vec<String>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut mz = [0u8; 64];
+    f.read_exact(&mut mz).ok()?;
+    if &mz[..2] != b"MZ" {
+        return None;
+    }
+    let pe = u32::from_le_bytes(mz[60..64].try_into().ok()?) as u64;
+    f.seek(SeekFrom::Start(pe)).ok()?;
+    // "PE\0\0", then the COFF header: section count at 2, optional header size at 16.
+    let mut hdr = [0u8; 24];
+    f.read_exact(&mut hdr).ok()?;
+    if &hdr[..4] != b"PE\0\0" {
+        return None;
+    }
+    let sections = u16::from_le_bytes([hdr[6], hdr[7]]).min(96) as usize;
+    let optional = u16::from_le_bytes([hdr[20], hdr[21]]) as u64;
+    f.seek(SeekFrom::Start(pe + 24 + optional)).ok()?;
+    let mut table = vec![0u8; sections * 40];
+    f.read_exact(&mut table).ok()?;
+    Some(table.chunks_exact(40).map(|s| String::from_utf8_lossy(&s[..8]).trim_end_matches('\0').to_string()).collect())
+}
+
 fn pe_is_64bit(path: &Path) -> Option<bool> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::File::open(path).ok()?;
@@ -1397,6 +1446,42 @@ mod win {
                 (exe.starts_with(dir) && pid != std::process::id()).then_some(pid)
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod steam_drm_tests {
+    /// A minimal Windows program header with these section names.
+    fn fake_pe(sections: &[&str]) -> Vec<u8> {
+        let mut b = vec![0u8; 64];
+        b[..2].copy_from_slice(b"MZ");
+        b[60..64].copy_from_slice(&64u32.to_le_bytes());
+        b.extend_from_slice(b"PE\0\0");
+        let mut coff = [0u8; 20];
+        coff[0..2].copy_from_slice(&0x8664u16.to_le_bytes());
+        coff[2..4].copy_from_slice(&(sections.len() as u16).to_le_bytes());
+        coff[16..18].copy_from_slice(&240u16.to_le_bytes());
+        b.extend_from_slice(&coff);
+        b.extend_from_slice(&[0u8; 240]);
+        for s in sections {
+            let mut entry = [0u8; 40];
+            entry[..s.len()].copy_from_slice(s.as_bytes());
+            b.extend_from_slice(&entry);
+        }
+        b
+    }
+
+    #[test]
+    fn steam_drm_is_found_by_its_section() {
+        let dir = std::env::temp_dir().join(format!("sir-drm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (wrapped, plain) = (dir.join("wrapped.exe"), dir.join("plain.exe"));
+        std::fs::write(&wrapped, fake_pe(&[".text", ".rdata", ".data", ".bind"])).unwrap();
+        std::fs::write(&plain, fake_pe(&[".text", ".rdata", ".data"])).unwrap();
+        assert!(super::has_steam_drm(&wrapped));
+        assert!(!super::has_steam_drm(&plain));
+        assert!(!super::has_steam_drm(&dir.join("missing.exe")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

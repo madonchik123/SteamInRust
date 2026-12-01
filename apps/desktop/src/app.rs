@@ -1254,6 +1254,8 @@ impl eframe::App for SteamApp {
             self.window_icon.refresh();
         }
         self.window_icon.show(frame, self.prefs.tray_icon);
+        // #154: with the Windows title bar chosen, the other windows too.
+        crate::chrome::fix_frameless_windows();
         crate::image_cache::trim_decoded(&ctx);
         crate::texture_cache::tick(&ctx);
         crate::builtin::profile::drop_hidden_videos();
