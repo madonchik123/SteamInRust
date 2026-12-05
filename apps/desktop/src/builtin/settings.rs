@@ -1004,7 +1004,7 @@ fn accessibility(ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
     group(ui, t, t!("Accessibility"), |ui| {
         row(ui, t, t!("Interface size"), t!("Makes text and everything else bigger or smaller."), |ui| {
             let mut zoom = ctx.zoom;
-            if ui.add(egui::Slider::new(&mut zoom, 0.8..=1.6).step_by(0.05).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))).changed() {
+            if ui.add(egui::Slider::new(&mut zoom, 0.8..=1.6).step_by(0.05).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))).drag_stopped() {
                 ctx.act(Action::SetZoom(zoom));
             }
         }, |_| {});
