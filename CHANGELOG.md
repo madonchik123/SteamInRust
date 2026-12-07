@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.1](https://github.com/madonchik123/SteamInRust/compare/v0.18.0...v0.18.1) (2026-12-07)
+
+
+### Look and feel
+
+* Apply zoom changes when the slider drag stops ([#172](https://github.com/madonchik123/SteamInRust/issues/172)) ([19905be](https://github.com/madonchik123/SteamInRust/commit/19905be6840ad0511551ae0f7b36fece3cce4892))
+
 ## [0.18.0](https://github.com/madonchik123/SteamInRust/compare/v0.17.1...v0.18.0) (2026-12-01)
 
 
