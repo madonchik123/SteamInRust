@@ -652,9 +652,10 @@ impl Checkpoint {
 }
 
 /// How many chunks are unpacked at once: most of the processor, with a
-/// quarter of it, and at least one core, left for the rest of the PC.
+/// quarter of it, and at least one core, left for the rest of the PC. More
+/// than 12 brought nothing even at 130 MB/s.
 fn unpack_threads(cores: usize) -> usize {
-    cores.saturating_sub((cores / 4).max(1)).max(1)
+    cores.saturating_sub((cores / 4).max(1)).clamp(1, 12)
 }
 
 /// While it lives, this thread only gets the processor time other programs
@@ -1110,7 +1111,7 @@ mod failure_tests {
 
     #[test]
     fn unpacking_leaves_part_of_the_processor_free() {
-        assert_eq!([1, 2, 4, 8, 16].map(unpack_threads), [1, 1, 3, 6, 12]);
+        assert_eq!([1, 2, 4, 8, 16, 32].map(unpack_threads), [1, 1, 3, 6, 12, 12]);
     }
 
     #[cfg(windows)]
