@@ -403,12 +403,19 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let t = std::thread::spawn(move || {
-            let start = Instant::now();
+            let mut next = Instant::now();
             let mut n = 0;
             while !flag.load(Ordering::Relaxed) {
                 f(n);
                 n += 1;
-                let next = start + Duration::from_millis(20) * n as u32;
+                next += Duration::from_millis(20);
+                let now = Instant::now();
+                // A stalled test machine must not fire a burst of catch-up
+                // callbacks: that floods the mixer with empty pulls or drops
+                // microphone frames. Skip missed ticks and stay at 20 ms pace.
+                if next <= now {
+                    next = now + Duration::from_millis(20);
+                }
                 std::thread::sleep(next.saturating_duration_since(Instant::now()));
             }
         });
