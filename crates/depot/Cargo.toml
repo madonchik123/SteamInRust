@@ -22,3 +22,6 @@ sha1 = "0.10"
 lzma-rs = "0.3"
 ruzstd = "0.8"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
