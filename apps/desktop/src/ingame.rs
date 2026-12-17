@@ -297,7 +297,7 @@ impl Session {
         let mut out = self.ctx.run_ui(raw, |u| {
             ui(u);
             if let Some(r) = ring {
-                let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("pad-ring"));
+                let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("pad-ring"));
                 u.ctx().layer_painter(layer).rect_stroke(r.expand(2.0), 6.0, egui::Stroke::new(2.0, accent), egui::StrokeKind::Outside);
             }
         });

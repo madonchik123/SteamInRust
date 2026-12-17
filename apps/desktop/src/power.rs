@@ -18,7 +18,7 @@ pub fn run(what: Power) {
             std::thread::spawn(|| {
                 // SAFETY: takes three plain flags: sleep rather than
                 // hibernate, don't force it, leave wake-up timers on.
-                if unsafe { windows_sys::Win32::System::Power::SetSuspendState(false, false, false) } == false {
+                if !unsafe { windows_sys::Win32::System::Power::SetSuspendState(false, false, false) } {
                     tracing::warn!("couldn't put the PC to sleep: {}", std::io::Error::last_os_error());
                 }
             });

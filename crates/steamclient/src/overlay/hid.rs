@@ -61,12 +61,10 @@ unsafe extern "system" fn overlapped_result(file: HANDLE, overlapped: *mut c_voi
         }
         // The game's next question.
         unsafe { SetLastError(why) };
-    } else {
-        if let (Some(buffer), Some(n)) = (reading(overlapped as usize, None), unsafe { done.as_ref() }) {
-            if super::pad::paused() {
-                unsafe { let_go(file, buffer as *mut u8, *n) };
-            }
-        }
+    } else if let (Some(buffer), Some(n)) = (reading(overlapped as usize, None), unsafe { done.as_ref() })
+        && super::pad::paused()
+    {
+        unsafe { let_go(file, buffer as *mut u8, *n) };
     }
     ok
 }

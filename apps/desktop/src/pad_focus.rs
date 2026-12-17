@@ -86,13 +86,14 @@ impl PadFocus {
         let here = || others().filter(|t| Some(t.layer) == layer);
         // The same window first, then what's further down in it, then the others.
         let mut next = nearest(here().filter(|t| t.reachable(ctx)), from, way, false);
-        if next.is_none() && way.y != 0.0 {
-            if let Some(hidden) = nearest(here().filter(|t| !visible(t.rect, t.shown)), from, way, false) {
-                let by = from.center().y - hidden.rect.center().y;
-                self.scrolling_to = Some((hidden.id, 3));
-                scroll(by, events);
-                return None;
-            }
+        if next.is_none()
+            && way.y != 0.0
+            && let Some(hidden) = nearest(here().filter(|t| !visible(t.rect, t.shown)), from, way, false)
+        {
+            let by = from.center().y - hidden.rect.center().y;
+            self.scrolling_to = Some((hidden.id, 3));
+            scroll(by, events);
+            return None;
         }
         let anywhere = |wide| nearest(others().filter(|t| t.reachable(ctx)), from, way, wide);
         next = next.or_else(|| anywhere(false)).or_else(|| anywhere(true));
