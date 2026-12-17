@@ -379,13 +379,19 @@ mod shared {
             while available(f)? >= 4 {
                 let msg = wire::read_message(&mut &*f)?;
                 match ToGame::decode(&msg)? {
-                    ToGame::Frame { pixels_per_point, cursor, set, free, meshes } => with(|s| {
-                        super::d3d11::stats::APP_FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        s.tex_ops.extend(set.into_iter().map(TexOp::Set));
-                        s.tex_ops.extend(free.into_iter().map(TexOp::Free));
-                        s.cursor = cursor;
-                        s.frame = Some(Arc::new(Frame { pixels_per_point, meshes }));
-                    }),
+                    ToGame::Frame { pixels_per_point, cursor, set, free, meshes } => {
+                        let changed = with(|s| {
+                            super::d3d11::stats::APP_FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            s.tex_ops.extend(set.into_iter().map(TexOp::Set));
+                            s.tex_ops.extend(free.into_iter().map(TexOp::Free));
+                            s.frame = Some(Arc::new(Frame { pixels_per_point, meshes }));
+                            std::mem::replace(&mut s.cursor, cursor) != cursor && s.open
+                        });
+                        if changed {
+                            super::input::refresh_cursor();
+                        }
+                    }
+                    ToGame::Point { x, y } => super::input::pad_point(x, y),
                     ToGame::SetOpen(open) => set_open(open, false, false),
                 }
             }

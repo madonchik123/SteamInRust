@@ -506,6 +506,10 @@ fn set_cursor_shape() {
         wire::cursor::RESIZE_NESW => IDC_SIZENESW,
         wire::cursor::MOVE => IDC_SIZEALL,
         wire::cursor::NOT_ALLOWED => IDC_NO,
+        wire::cursor::NONE => {
+            unsafe { SetCursor(None) };
+            return;
+        }
         _ => IDC_ARROW,
     };
     unsafe {
@@ -513,6 +517,13 @@ fn set_cursor_shape() {
             SetCursor(Some(c));
         }
     }
+}
+
+/// The overlay wants another cursor: show it without waiting for the mouse to
+/// move. Only the window's own thread can.
+pub fn refresh_cursor() {
+    let hwnd = HWND(HWND_NOW.load(Ordering::Acquire) as *mut c_void);
+    let _ = unsafe { PostMessageW(Some(hwnd), WM_SETCURSOR, WPARAM(hwnd.0 as usize), LPARAM((HTCLIENT | WM_MOUSEMOVE << 16) as isize)) };
 }
 
 fn modifiers() -> u8 {
@@ -577,6 +588,27 @@ pub fn pad_move(x: f32, y: f32) {
         let y = (p.y + dy).clamp(corner.y, corner.y + (area.bottom - 1).max(0));
         let _ = unsafe { SetCursorPos(x, y) };
     }
+}
+
+/// The D-pad went to a button: the pointer goes there, in back-buffer pixels.
+pub fn pad_point(x: f32, y: f32) {
+    let hwnd = HWND(HWND_NOW.load(Ordering::Acquire) as *mut c_void);
+    let (bw, bh) = (BB_W.load(Ordering::Relaxed) as f32, BB_H.load(Ordering::Relaxed) as f32);
+    let mut area = RECT::default();
+    unsafe {
+        if bw <= 0.0 || bh <= 0.0 || !OPEN.load(Ordering::Acquire) || !foreground_is_ours() || GetClientRect(hwnd, &mut area).is_err() {
+            return;
+        }
+        let mut p = POINT { x: (x * area.right as f32 / bw) as i32, y: (y * area.bottom as f32 / bh) as i32 };
+        if windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut p).as_bool() {
+            let _ = SetCursorPos(p.x, p.y);
+        }
+    }
+}
+
+/// The D-pad, for the app to find the next button (see [`Input::Step`]).
+pub fn pad_step(way: u8) {
+    shared::push_input(modifiers(), Input::Step(way));
 }
 
 /// A controller's A button: the left mouse button, where the pointer is.

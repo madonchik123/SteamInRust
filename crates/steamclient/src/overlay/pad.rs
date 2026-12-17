@@ -7,8 +7,8 @@
 //! - The Guide (Xbox) button opens and closes the overlay, like Steam's
 //!   overlay with an Xbox controller; B also closes it. We read the
 //!   controller ourselves through the original functions.
-//! - While it's open, the left stick and the D-pad move the overlay's
-//!   pointer, A clicks and the right stick scrolls.
+//! - While it's open, the D-pad goes from button to button, the left stick
+//!   moves the pointer, A clicks and the right stick scrolls.
 //! - PlayStation controllers (`sony.rs`) do all that too: PS, Circle, Cross.
 //!
 //! Not covered: other DirectInput and Windows.Gaming.Input controllers, and
@@ -157,12 +157,14 @@ pub struct Pads {
     looked: Instant,
     /// The pointer's button is down because of A.
     clicking: bool,
+    /// When a D-pad held down steps again.
+    next_step: Instant,
 }
 
 impl Pads {
     pub fn new() -> Self {
         let now = Instant::now();
-        Self { read: None, connected: [true; 4], next_scan: now, sony: Default::default(), held: 0, looked: now, clicking: false }
+        Self { read: None, connected: [true; 4], next_scan: now, sony: Default::default(), held: 0, looked: now, clicking: false, next_step: now }
     }
 
     fn reader(&mut self) -> Option<StateFn> {
@@ -223,8 +225,8 @@ impl Pads {
     }
 
     /// `Some(true)`: Guide pressed (toggle). `Some(false)`: B pressed while
-    /// open (close). Call every ~50 ms, more often while open: the left stick
-    /// and the D-pad move the pointer, A clicks and the right stick scrolls.
+    /// open (close). Call every ~50 ms, more often while open: the D-pad
+    /// steps, the left stick points, A clicks and the right stick scrolls.
     pub fn poll(&mut self, open: bool) -> Option<bool> {
         let elapsed = self.looked.elapsed().as_secs_f32().min(0.1);
         self.looked = Instant::now();
@@ -249,8 +251,15 @@ impl Pads {
         if pressed & B != 0 {
             return Some(false);
         }
-        let (x, y) = pointer_speed(pad);
-        super::input::pad_move(x * elapsed, y * elapsed);
+        if let Some(way) = [UP, RIGHT, DOWN, LEFT].iter().position(|way| pad.buttons & way != 0) {
+            let new = pressed & (UP | RIGHT | DOWN | LEFT) != 0;
+            if new || self.looked >= self.next_step {
+                self.next_step = self.looked + if new { HOLD } else { REPEAT };
+                super::input::pad_step(way as u8);
+            }
+        }
+        let (x, y) = eased(pad.left);
+        super::input::pad_move(x * SPEED * elapsed, y * SPEED * elapsed);
         if pressed & A != 0 {
             self.clicking = true;
             super::input::pad_click(true);
@@ -272,10 +281,12 @@ impl Pad {
     }
 }
 
+/// How long to hold the D-pad before it repeats, and how often it does.
+const HOLD: Duration = Duration::from_millis(400);
+const REPEAT: Duration = Duration::from_millis(110);
 /// How fast the pointer goes: the window's height this many times a second,
-/// with the stick all the way and with the D-pad.
-const FAST: f32 = 1.4;
-const SLOW: f32 = 0.35;
+/// with the stick all the way.
+const SPEED: f32 = 1.4;
 /// Wheel notches a second with the right stick all the way.
 const SCROLL: f32 = 18.0;
 /// How far a stick at rest can be off center.
@@ -290,13 +301,6 @@ fn eased((x, y): (f32, f32)) -> (f32, f32) {
     }
     let k = ((push - DEAD_ZONE) / (1.0 - DEAD_ZONE)).min(1.0).powi(2) / push;
     (x * k, y * k)
-}
-
-/// Window heights a second, right and down.
-fn pointer_speed(pad: Pad) -> (f32, f32) {
-    let (x, y) = eased(pad.left);
-    let way = |plus: u16, minus: u16| (pad.buttons & plus != 0) as i32 as f32 - (pad.buttons & minus != 0) as i32 as f32;
-    (x * FAST + way(RIGHT, LEFT) * SLOW, y * FAST + way(DOWN, UP) * SLOW)
 }
 
 #[cfg(test)]
@@ -319,7 +323,5 @@ mod tests {
         all.add(Pad { buttons: A, left: (0.9, 0.0), ..Default::default() });
         all.add(Pad { buttons: UP | LEFT, left: (0.1, 0.1), ..Default::default() });
         assert_eq!((all.buttons, all.left), (A | UP | LEFT, (0.9, 0.0)));
-        let (x, y) = pointer_speed(Pad { buttons: UP | LEFT, ..Default::default() });
-        assert!(x < 0.0 && y < 0.0);
     }
 }
