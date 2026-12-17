@@ -1384,9 +1384,11 @@ mod tests {
             let c = g.calls.get(&call_missing).expect("missing file call completed");
             assert_eq!(i32::from_le_bytes(c.data[..4].try_into().unwrap()), CHECK_FILE_SIGNATURE_NOT_FOUND);
             let c = g.calls.get(&details).expect("file details call completed");
-            assert_eq!((c.callback, c.data.len()), (cb::FILE_DETAILS_RESULT, 40));
+            // 8-byte packing on Windows, 4-byte packing on macOS/Linux.
+            let (size, offset) = if cfg!(windows) { (40, 8) } else { (36, 4) };
+            assert_eq!((c.callback, c.data.len()), (cb::FILE_DETAILS_RESULT, size));
             assert_eq!(i32::from_le_bytes(c.data[..4].try_into().unwrap()), state::RESULT_OK);
-            assert_eq!(u64::from_le_bytes(c.data[8..16].try_into().unwrap()), 5);
+            assert_eq!(u64::from_le_bytes(c.data[offset..offset + 8].try_into().unwrap()), 5);
             let c = g.calls.get(&details_missing).expect("missing file details call completed");
             assert_eq!(i32::from_le_bytes(c.data[..4].try_into().unwrap()), state::RESULT_FILE_NOT_FOUND);
         }
