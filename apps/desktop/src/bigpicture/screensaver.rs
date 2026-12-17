@@ -164,7 +164,7 @@ impl Screensaver {
                 if Arc::strong_count(&slot) == 1 {
                     return;
                 }
-                images.extend(crate::builtin::chat::decode_within(file, (side * 1.5).clamp(64.0, 2048.0) as u32));
+                images.extend(crate::builtin::chat::decode_within(file, (side * 1.5).clamp(64.0, 2048.0) as u32).map(trimmed));
             }
             *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(images);
         });
@@ -300,6 +300,21 @@ fn bouncing(screen: Rect, size: Vec2, time: f64) -> (Rect, u64) {
     (Rect::from_min_size(screen.min + vec2(x as f32, y as f32), size), turns_x + turns_y)
 }
 
+/// A picture without the clear margins many logos come with: it would turn
+/// around before it meets the edge, and look small.
+fn trimmed(picture: ColorImage) -> ColorImage {
+    let [w, h] = picture.size;
+    let seen = |x: usize, y: usize| picture.pixels[y * w + x].a() > 8;
+    let Some(top) = (0..h).find(|y| (0..w).any(|x| seen(x, *y))) else { return picture };
+    let bottom = (top..h).rev().find(|y| (0..w).any(|x| seen(x, *y))).unwrap_or(top);
+    let left = (0..w).find(|x| (top..=bottom).any(|y| seen(*x, y))).unwrap_or(0);
+    let right = (left..w).rev().find(|x| (top..=bottom).any(|y| seen(*x, y))).unwrap_or(left);
+    if (left, top, right + 1, bottom + 1) == (0, 0, w, h) {
+        return picture;
+    }
+    picture.region_by_pixels([left, top], [right + 1 - left, bottom + 1 - top])
+}
+
 /// A picture's size, as large to the eye as the logo (`side`): the same
 /// area, unless it's very wide or tall.
 fn fitted(picture: Vec2, side: f32) -> Vec2 {
@@ -378,6 +393,19 @@ mod tests {
         let banner = fitted(vec2(4000.0, 100.0), 200.0);
         assert!((banner.x - 300.0).abs() < 1e-3 && (banner.y - 7.5).abs() < 1e-3, "{banner:?}");
         assert_eq!(fitted(Vec2::ZERO, 200.0), vec2(200.0, 200.0));
+    }
+
+    #[test]
+    fn clear_margins_are_cut_off() {
+        let mut picture = ColorImage::filled([8, 6], Color32::TRANSPARENT);
+        // Nothing to see: left alone.
+        assert_eq!(trimmed(picture.clone()).size, [8, 6]);
+        picture.pixels[2 * 8 + 3] = Color32::WHITE;
+        picture.pixels[4 * 8 + 5] = Color32::RED;
+        let cut = trimmed(picture);
+        assert_eq!(cut.size, [3, 3]);
+        assert_eq!((cut.pixels[0], cut.pixels[8]), (Color32::WHITE, Color32::RED));
+        assert_eq!(trimmed(ColorImage::filled([4, 4], Color32::BLACK)).size, [4, 4]);
     }
 
     #[test]
