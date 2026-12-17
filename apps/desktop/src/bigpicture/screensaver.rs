@@ -1,6 +1,6 @@
 //! Big Picture's screensaver, like Steam's: after a few minutes without
 //! input, a logo that bounces around the screen and changes color at every
-//! edge, or a slideshow of your recent games and screenshots. Any button,
+//! edge (or pictures of your own, in turn), or a slideshow of your recent games and screenshots. Any button,
 //! key or mouse move ends it, and does nothing else.
 //!
 //! It costs nothing until it starts (Big Picture already draws all the time,
@@ -9,10 +9,11 @@
 
 use super::{paint, screens};
 use crate::app::SteamApp;
-use egui::{Align2, Color32, CornerRadius, Event, Rect, Ui, pos2, vec2};
+use egui::{Align2, Color32, ColorImage, CornerRadius, Event, Rect, TextureHandle, Ui, Vec2, pos2, vec2};
 use extensions::Action;
 use local::screenshots::Shot;
 use model::AppId;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use ui::brand::Logo;
@@ -25,7 +26,11 @@ pub const SLIDESHOW: u8 = 2;
 pub const MINUTES: [u8; 6] = [1, 3, 5, 10, 15, 30];
 /// The logos to pick from: not the black ones, which wouldn't show.
 pub const LOGOS: [Logo; 6] = [Logo::CutoutWhite, Logo::OutlineWhite, Logo::Purple, Logo::Classic, Logo::Outline, Logo::Cutout];
+/// The most pictures of your own that take turns.
+pub const PICTURES: usize = 30;
 
+/// The logo's size on a 1080p screen.
+const SIDE: f32 = 230.0;
 /// Seconds a picture stays before the next one is looked for.
 const STAY: f64 = 10.0;
 /// Seconds it takes to fade in.
@@ -58,6 +63,10 @@ pub struct Screensaver {
     rested: bool,
     /// "Show it now", or a preview: which one.
     start_now: Option<u8>,
+    /// Your own pictures, once they've been read in the background, and when
+    /// they were shown first.
+    reading: Arc<Mutex<Option<Vec<ColorImage>>>>,
+    own: Option<(Vec<TextureHandle>, f64)>,
     games: Vec<Slide>,
     /// Your screenshots, read from disk in the background.
     shots: Arc<Mutex<Option<Vec<Shot>>>>,
@@ -93,6 +102,10 @@ impl Screensaver {
             let wait = f64::from(app.prefs.bigpicture_saver_minutes.max(1)) * 60.0;
             let due = (now - self.last_input >= wait).then_some(app.prefs.bigpicture_saver);
             if let Some(kind) = start.or(due).filter(|k| *k != OFF) {
+                if app.prefs.bigpicture_saver_own {
+                    let side = ui.max_rect().height() / 1080.0 * SIDE * ui.ctx().pixels_per_point();
+                    self.read_own(app.prefs.bigpicture_saver_pictures.clone(), side);
+                }
                 self.start(app, actions, kind, now);
             }
             return false;
@@ -109,7 +122,18 @@ impl Screensaver {
         let fade = ((now - since) as f32).clamp(0.0, 1.0);
         // The slideshow's first picture fades in over the logo.
         if self.kind != SLIDESHOW || self.shown.is_none() {
-            logo(ui, screen, app.prefs.bigpicture_saver_logo, now - since, fade);
+            let read = self.reading.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(images) = read {
+                let textures = images.into_iter().map(|i| ui.ctx().load_texture("screensaver", i, egui::TextureOptions::LINEAR)).collect();
+                self.own = Some((textures, now));
+            }
+            match &self.own {
+                _ if !app.prefs.bigpicture_saver_own => logo(ui, screen, app.prefs.bigpicture_saver_logo, now - since, fade),
+                // None of the files could be read.
+                Some((own, _)) if own.is_empty() => logo(ui, screen, app.prefs.bigpicture_saver_logo, now - since, fade),
+                Some((own, at)) => pictures(ui, screen, own, now - since, ((now - at) as f32).clamp(0.0, 1.0)),
+                None => ui.ctx().request_repaint_after(Duration::from_millis(16)),
+            }
         }
         if self.kind == SLIDESHOW {
             self.slideshow(app, ui, actions, now);
@@ -127,6 +151,23 @@ impl Screensaver {
         }
         self.last_move = now;
         self.rested || now - since > 3.0
+    }
+
+    /// Read your pictures, no larger than they're drawn (`side`: the logo's, in pixels).
+    fn read_own(&mut self, files: Vec<PathBuf>, side: f32) {
+        self.reading = Arc::default();
+        let slot = self.reading.clone();
+        std::thread::spawn(move || {
+            let mut images = Vec::with_capacity(files.len().min(PICTURES));
+            for file in files.iter().take(PICTURES) {
+                // It ended meanwhile.
+                if Arc::strong_count(&slot) == 1 {
+                    return;
+                }
+                images.extend(crate::builtin::chat::decode_within(file, (side * 1.5).clamp(64.0, 2048.0) as u32));
+            }
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(images);
+        });
     }
 
     fn start(&mut self, app: &mut SteamApp, actions: &mut Vec<Action>, kind: u8, now: f64) {
@@ -250,17 +291,42 @@ fn bounce(distance: f64, room: f64) -> (f64, u64) {
     (if (turns as u64).is_multiple_of(2) { at } else { room - at }, turns as u64)
 }
 
+/// Where something of this size that bounces is `time` seconds after it
+/// started, and how many edges it has met.
+fn bouncing(screen: Rect, size: Vec2, time: f64) -> (Rect, u64) {
+    let s = f64::from(screen.height()) / 1080.0;
+    let (x, turns_x) = bounce((200.0 + time * 170.0) * s, f64::from(screen.width() - size.x));
+    let (y, turns_y) = bounce((330.0 + time * 130.0) * s, f64::from(screen.height() - size.y));
+    (Rect::from_min_size(screen.min + vec2(x as f32, y as f32), size), turns_x + turns_y)
+}
+
+/// A picture's size, as large to the eye as the logo (`side`): the same
+/// area, unless it's very wide or tall.
+fn fitted(picture: Vec2, side: f32) -> Vec2 {
+    let ratio = if picture.x > 0.0 && picture.y > 0.0 { picture.x / picture.y } else { 1.0 };
+    let size = vec2(side * ratio.sqrt(), side / ratio.sqrt());
+    size * (side * 1.5 / size.max_elem()).min(1.0)
+}
+
+/// Your own pictures, bouncing like the logo: another one at every edge.
+fn pictures(ui: &mut Ui, screen: Rect, own: &[TextureHandle], time: f64, fade: f32) {
+    let side = screen.height() / 1080.0 * SIDE;
+    // They share one box, so the way doesn't change with the picture.
+    let room = own.iter().map(|t| fitted(t.size_vec2(), side)).fold(Vec2::ZERO, Vec2::max);
+    let (rect, turns) = bouncing(screen, room, time);
+    let picture = &own[(turns % own.len() as u64) as usize];
+    let c = paint::faded(ui, screen, fade);
+    egui::Image::from_texture(picture).paint_at(&c, Rect::from_center_size(rect.center(), fitted(picture.size_vec2(), side)));
+    ui.ctx().request_repaint_after(Duration::from_millis(16));
+}
+
 /// The bouncing logo, `time` seconds after it started.
 fn logo(ui: &mut Ui, screen: Rect, which: Logo, time: f64, fade: f32) {
-    let s = f64::from(screen.height()) / 1080.0;
-    let size = (230.0 * s) as f32;
-    let (x, turns_x) = bounce((200.0 + time * 170.0) * s, f64::from(screen.width() - size));
-    let (y, turns_y) = bounce((330.0 + time * 130.0) * s, f64::from(screen.height() - size));
-    let rect = Rect::from_min_size(screen.min + vec2(x as f32, y as f32), vec2(size, size));
+    let (rect, turns) = bouncing(screen, Vec2::splat(screen.height() / 1080.0 * SIDE), time);
     // The white ones take a new color at every edge: the golden angle keeps
     // each one far from the last. The violet ones keep theirs.
     let tint = if matches!(which, Logo::CutoutWhite | Logo::OutlineWhite) {
-        let hue = (0.75 + (turns_x + turns_y) as f32 * 0.618_034).fract();
+        let hue = (0.75 + turns as f32 * 0.618_034).fract();
         Color32::from(egui::ecolor::Hsva::new(hue, 0.65, 1.0, 1.0))
     } else {
         Color32::WHITE
@@ -301,6 +367,17 @@ mod tests {
             let (a, b) = (bounce(at, 811.3).0, bounce(at + 2.7, 811.3).0);
             assert!((0.0..=811.3).contains(&a) && (a - b).abs() <= 2.7 + 1e-6, "{a} then {b}");
         }
+    }
+
+    #[test]
+    fn your_pictures_are_as_large_as_the_logo() {
+        assert_eq!(fitted(vec2(512.0, 512.0), 200.0), vec2(200.0, 200.0));
+        let wide = fitted(vec2(400.0, 200.0), 200.0);
+        assert!((wide.x / wide.y - 2.0).abs() < 1e-3 && (wide.x * wide.y - 40_000.0).abs() < 1.0, "{wide:?}");
+        // A banner stays within bounds, in its own proportions.
+        let banner = fitted(vec2(4000.0, 100.0), 200.0);
+        assert!((banner.x - 300.0).abs() < 1e-3 && (banner.y - 7.5).abs() < 1e-3, "{banner:?}");
+        assert_eq!(fitted(Vec2::ZERO, 200.0), vec2(200.0, 200.0));
     }
 
     #[test]

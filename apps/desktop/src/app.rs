@@ -77,6 +77,9 @@ pub struct Prefs {
     pub bigpicture_saver_minutes: u8,
     /// The logo that bounces.
     pub bigpicture_saver_logo: ui::brand::Logo,
+    /// Your own pictures bounce instead of the logo, and their files.
+    pub bigpicture_saver_own: bool,
+    pub bigpicture_saver_pictures: Vec<std::path::PathBuf>,
     /// Which version of the logo the taskbar button and tray icon show.
     pub tray_icon: ui::brand::Logo,
     /// macOS: SteamInRust has a Dock icon (off: the menu bar only).
@@ -181,6 +184,8 @@ impl Default for Prefs {
             bigpicture_saver: 1,
             bigpicture_saver_minutes: 5,
             bigpicture_saver_logo: ui::brand::Logo::CutoutWhite,
+            bigpicture_saver_own: false,
+            bigpicture_saver_pictures: Vec::new(),
             tray_icon: ui::brand::Logo::default(),
             show_in_dock: true,
             new_look_offered: false,

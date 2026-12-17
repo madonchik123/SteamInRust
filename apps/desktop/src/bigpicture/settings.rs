@@ -363,9 +363,30 @@ fn saver_rows(f: &Frame) -> Vec<Row> {
         f.app.prefs.bigpicture_saver_minutes = next_in(&screensaver::MINUTES, f.app.prefs.bigpicture_saver_minutes);
     })));
     if p.bigpicture_saver != screensaver::SLIDESHOW {
-        out.push(choice(t!("Logo"), t!("The white ones change color at every edge."), i18n::tr_dyn(p.bigpicture_saver_logo.name()).to_string(), act(|_, f, _| {
-            f.app.prefs.bigpicture_saver_logo = next_in(&screensaver::LOGOS, f.app.prefs.bigpicture_saver_logo);
+        let (note, name) = if p.bigpicture_saver_own {
+            (t!("With several, another one comes at every edge."), t!("Your pictures ({n})", n = p.bigpicture_saver_pictures.len()))
+        } else {
+            (t!("The white ones change color at every edge."), i18n::tr_dyn(p.bigpicture_saver_logo.name()))
+        };
+        out.push(choice(t!("Logo"), &note, name.to_string(), act(|_, f, _| {
+            // Your pictures, if you picked any, come after the last logo.
+            let p = &mut f.app.prefs;
+            let last = p.bigpicture_saver_logo == screensaver::LOGOS[screensaver::LOGOS.len() - 1];
+            if !p.bigpicture_saver_own && last && !p.bigpicture_saver_pictures.is_empty() {
+                p.bigpicture_saver_own = true;
+                return;
+            }
+            p.bigpicture_saver_own = false;
+            p.bigpicture_saver_logo = next_in(&screensaver::LOGOS, p.bigpicture_saver_logo);
         })));
+        out.push(Row::Button { icon: icons::IMAGE, label: t!("Use your own pictures as the logo…").to_string(), danger: false, checked: false, act: act(|bp, f, _| {
+            if let Some(mut files) = rfd::FileDialog::new().add_filter(t!("Pictures"), &["png", "jpg", "jpeg", "webp"]).pick_files().filter(|files| !files.is_empty()) {
+                files.truncate(screensaver::PICTURES);
+                (f.app.prefs.bigpicture_saver_pictures, f.app.prefs.bigpicture_saver_own) = (files, true);
+            }
+            // The time spent choosing wasn't time away.
+            bp.saver = Default::default();
+        }) });
     }
     let kind = p.bigpicture_saver;
     out.push(Row::Button { icon: icons::PLAY, label: t!("Show the screensaver now").to_string(), danger: false, checked: false, act: act(move |bp, _, _| bp.saver.show_now(kind)) });
