@@ -27,6 +27,8 @@ mod hook;
 #[cfg(windows)]
 mod pad;
 #[cfg(windows)]
+mod hid;
+#[cfg(windows)]
 mod sony;
 
 use wire::{Mesh, TexSet};

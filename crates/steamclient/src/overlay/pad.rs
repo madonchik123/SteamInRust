@@ -11,13 +11,14 @@
 //!   moves the pointer, A clicks and the right stick scrolls.
 //! - PlayStation controllers (`sony.rs`) do all that too: PS, Circle, Cross.
 //!
-//! Not covered: other DirectInput and Windows.Gaming.Input controllers, and
-//! games that read a controller's HID reports themselves (some with built-in
-//! PlayStation support): those still see it while the overlay is open.
+//!   Games that read their HID reports themselves pause too (`hid.rs`).
+//!
+//! Not covered: other DirectInput and Windows.Gaming.Input controllers; those
+//! still reach the game while the overlay is open.
 
 use std::ffi::c_void;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::core::{PCSTR, PCWSTR, s};
@@ -43,8 +44,12 @@ static DONE: Mutex<[bool; 6]> = Mutex::new([false; 6]);
 type StateFn = unsafe extern "system" fn(u32, *mut u8) -> u32;
 type KeystrokeFn = unsafe extern "system" fn(u32, u32, *mut u8) -> u32;
 
-fn open() -> bool {
-    super::input::is_open()
+/// A button that closed the overlay is still held: it wasn't for the game.
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// The game gets nothing from controllers right now.
+pub fn paused() -> bool {
+    super::input::is_open() || HELD.load(Ordering::Acquire)
 }
 
 /// XINPUT_STATE is a packet number then 12 bytes of buttons, triggers and
@@ -61,7 +66,7 @@ macro_rules! detours {
             unsafe extern "system" fn $state(user: u32, out: *mut u8) -> u32 {
                 let real: StateFn = unsafe { std::mem::transmute(STATE[$n].load(Ordering::Acquire)) };
                 let r = unsafe { real(user, out) };
-                if r == ERROR_SUCCESS && open() {
+                if r == ERROR_SUCCESS && paused() {
                     unsafe { neutral(out) };
                 }
                 r
@@ -69,14 +74,14 @@ macro_rules! detours {
             unsafe extern "system" fn $state_ex(user: u32, out: *mut u8) -> u32 {
                 let real: StateFn = unsafe { std::mem::transmute(STATE_EX[$n].load(Ordering::Acquire)) };
                 let r = unsafe { real(user, out) };
-                if r == ERROR_SUCCESS && open() {
+                if r == ERROR_SUCCESS && paused() {
                     unsafe { neutral(out) };
                 }
                 r
             }
             unsafe extern "system" fn $keystroke(user: u32, reserved: u32, out: *mut u8) -> u32 {
                 let real: KeystrokeFn = unsafe { std::mem::transmute(KEYSTROKE[$n].load(Ordering::Acquire)) };
-                if !open() {
+                if !paused() {
                     return unsafe { real(user, reserved, out) };
                 }
                 // Drop what's queued so it doesn't reach the game later.
@@ -233,6 +238,9 @@ impl Pads {
         let pad = self.state();
         let pressed = pad.buttons & !self.held;
         self.held = pad.buttons;
+        if open || pad.buttons == 0 {
+            HELD.store(open, Ordering::Release);
+        }
         let front = super::input::foreground_is_ours();
         // Let go of A, or the overlay closed meanwhile: end the click.
         if self.clicking && (!open || !front || pad.buttons & A == 0) {
@@ -269,6 +277,13 @@ impl Pads {
             super::input::pad_scroll(-scroll * SCROLL * elapsed);
         }
         None
+    }
+}
+
+impl Drop for Pads {
+    /// Nobody is left to see the button let go: don't keep the controllers.
+    fn drop(&mut self) {
+        HELD.store(false, Ordering::Release);
     }
 }
 

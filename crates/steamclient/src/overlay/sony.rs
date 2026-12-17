@@ -25,14 +25,14 @@ impl Sony {
     pub fn scan(&mut self) {
         self.pads.retain(|(_, latest)| latest.load(Ordering::Relaxed) != GONE);
         for path in hid_paths() {
-            let Some(dualsense) = model(&path) else { continue };
+            let Some(model) = model_at(&path) else { continue };
             if self.pads.iter().any(|(p, _)| *p == path) {
                 continue;
             }
             let Ok(file) = std::fs::File::open(&path) else { continue };
             let latest: Latest = Arc::new(AtomicU64::new(CENTERED));
             let out = latest.clone();
-            let reader = std::thread::Builder::new().name("overlay-pad".into()).spawn(move || read(file, dualsense, &out));
+            let reader = std::thread::Builder::new().name("overlay-pad".into()).spawn(move || read(file, model, &out));
             if reader.is_ok() {
                 crate::log!("overlay: reading a PlayStation controller");
                 self.pads.push((path, latest));
@@ -46,45 +46,70 @@ impl Sony {
 }
 
 /// Keep `latest` up to date until the controller is unplugged.
-fn read(mut file: std::fs::File, dualsense: bool, latest: &AtomicU64) {
+fn read(mut file: std::fs::File, model: Model, latest: &AtomicU64) {
     // Windows wants room for the longest report (547 bytes over Bluetooth).
     let mut report = [0u8; 1024];
     while let Ok(n) = file.read(&mut report) {
-        if let Some(v) = parse(dualsense, &report[..n]) {
+        if let Some(v) = parse(model, &report[..n]) {
             latest.store(v, Ordering::Relaxed);
         }
     }
     latest.store(GONE, Ordering::Relaxed);
 }
 
-/// Whether a HID device's path is a DualSense (`true`), a DualShock 4
-/// (`false`) or something else.
-fn model(path: &str) -> Option<bool> {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Model {
+    DualShock4,
+    /// And the Edge.
+    DualSense,
+}
+
+const SONY: u16 = 0x054C;
+const PRODUCTS: [(u16, Model); 5] = [(0x05C4, Model::DualShock4), (0x09CC, Model::DualShock4), (0x0BA0, Model::DualShock4), (0x0CE6, Model::DualSense), (0x0DF2, Model::DualSense)];
+
+pub fn model(vendor: u16, product: u16) -> Option<Model> {
+    PRODUCTS.iter().find(|(p, _)| vendor == SONY && *p == product).map(|(_, m)| *m)
+}
+
+/// The same from a HID device's path.
+fn model_at(path: &str) -> Option<Model> {
     let path = path.to_ascii_uppercase();
-    let is = |pids: &[&str]| pids.iter().any(|pid| path.contains(pid));
-    // Bluetooth paths write the vendor as "VID&0002054C".
-    if !path.contains("VID_054C") && !path.contains("VID&0002054C") {
-        None
-    } else if is(&["PID_0CE6", "PID&0CE6", "PID_0DF2", "PID&0DF2"]) {
-        Some(true)
-    } else if is(&["PID_05C4", "PID&05C4", "PID_09CC", "PID&09CC", "PID_0BA0", "PID&0BA0"]) {
-        Some(false)
-    } else {
-        None
+    // By USB, or by Bluetooth, which writes the vendor as "VID&0002054C".
+    let has = |key: &str, id: u16| path.contains(&format!("{key}_{id:04X}")) || path.contains(&format!("{key}&{id:04X}")) || path.contains(&format!("{key}&0002{id:04X}"));
+    if !has("VID", SONY) {
+        return None;
     }
+    PRODUCTS.iter().find(|(p, _)| has("PID", *p)).map(|(_, m)| *m)
+}
+
+/// Where a report has its sticks (4 bytes), buttons (3) and triggers (2).
+fn layout(model: Model, r: &[u8]) -> Option<(usize, usize, usize)> {
+    // By USB, then Bluetooth's short reports, then its full ones (once the
+    // game asked for those).
+    let at = match (*r.first()?, model) {
+        (0x01, Model::DualSense) if r.len() == 64 => (1, 8, 5),
+        (0x01, _) => (1, 5, 8),
+        (0x31, Model::DualSense) => (2, 9, 6),
+        (0x11, Model::DualShock4) => (3, 7, 10),
+        _ => return None,
+    };
+    (r.len() >= at.1.max(at.2) + 3).then_some(at)
+}
+
+/// Make a report say that nobody touches the controller.
+pub fn let_go(model: Model, r: &mut [u8]) {
+    let Some((sticks, buttons, triggers)) = layout(model, r) else { return };
+    r[sticks..sticks + 4].fill(0x80);
+    r[triggers..triggers + 2].fill(0);
+    r[buttons] = 8;
+    r[buttons + 1] = 0;
+    // The rest of a DualShock 4's last byte counts its reports.
+    r[buttons + 2] &= if model == Model::DualShock4 { 0xfc } else { 0 };
 }
 
 /// The sticks and buttons in a report, packed for [`Latest`].
-fn parse(dualsense: bool, r: &[u8]) -> Option<u64> {
-    // Where the sticks and the buttons start: by USB, then Bluetooth's short
-    // reports, then its full ones (once the game asked for those).
-    let (sticks, buttons) = match (*r.first()?, dualsense) {
-        (0x01, true) if r.len() == 64 => (1, 8),
-        (0x01, _) => (1, 5),
-        (0x31, true) => (2, 9),
-        (0x11, false) => (3, 7),
-        _ => return None,
-    };
+fn parse(model: Model, r: &[u8]) -> Option<u64> {
+    let (sticks, buttons, _) = layout(model, r)?;
     let sticks: [u8; 4] = r.get(sticks..sticks + 4)?.try_into().ok()?;
     let [first, _, last] = r.get(buttons..buttons + 3)? else { return None };
     // The D-pad is a direction, clockwise from up; 8 is none.
@@ -140,6 +165,7 @@ fn hid_paths() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::Model::*;
     use super::*;
 
     /// A report with the left stick fully right, Cross, PS and down-left held.
@@ -154,26 +180,31 @@ mod tests {
 
     #[test]
     fn every_report_layout_reads_the_same() {
-        // DualSense by USB, Bluetooth (short, full); DualShock 4 the same.
-        for (ds, len, id, sticks, buttons) in [(true, 64, 0x01, 1, 8), (true, 78, 0x01, 1, 5), (true, 78, 0x31, 2, 9), (false, 64, 0x01, 1, 5), (false, 547, 0x11, 3, 7)] {
-            let pad = unpack(parse(ds, &report(len, id, sticks, buttons)).unwrap());
+        // By USB, Bluetooth (short, full).
+        for (model, len, id, sticks, buttons) in [(DualSense, 64, 0x01, 1, 8), (DualSense, 78, 0x01, 1, 5), (DualSense, 78, 0x31, 2, 9), (DualShock4, 64, 0x01, 1, 5), (DualShock4, 547, 0x11, 3, 7)] {
+            let mut r = report(len, id, sticks, buttons);
+            let pad = unpack(parse(model, &r).unwrap());
             assert_eq!(pad.buttons, A | GUIDE | DOWN | LEFT);
             assert_eq!(pad.left.0, 1.0);
             assert_eq!(pad.right.1, -1.0);
             assert!(pad.left.1.abs() < 0.01);
+            let_go(model, &mut r);
+            assert_eq!(parse(model, &r), Some(CENTERED));
         }
-        assert!(parse(true, &[]).is_none());
-        assert!(parse(true, &[0x31, 0, 0]).is_none());
-        assert!(parse(false, &[0x02; 64]).is_none());
+        assert!(parse(DualSense, &[]).is_none());
+        assert!(parse(DualSense, &[0x31, 0, 0]).is_none());
+        assert!(parse(DualShock4, &[0x02; 64]).is_none());
         assert_eq!(unpack(CENTERED).buttons, 0);
         assert!(unpack(CENTERED).left.0.abs() < 0.01);
     }
 
     #[test]
     fn only_playstation_controllers_are_read() {
-        assert_eq!(model(r"\\?\HID#VID_054C&PID_0DF2&MI_03#a&14c86f7f&0&0000#{4d1e55b2}"), Some(true));
-        assert_eq!(model(r"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&09cc#8#{4d1e55b2}"), Some(false));
-        assert_eq!(model(r"\\?\HID#VID_045E&PID_02FF&IG_00#a"), None);
-        assert_eq!(model(r"\\?\HID#VID_054C&PID_0268#a"), None);
+        assert_eq!(model_at(r"\\?\HID#VID_054C&PID_0DF2&MI_03#a&14c86f7f&0&0000#{4d1e55b2}"), Some(DualSense));
+        assert_eq!(model_at(r"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&09cc#8#{4d1e55b2}"), Some(DualShock4));
+        assert_eq!(model(0x054C, 0x0DF2), Some(DualSense));
+        assert_eq!(model(0x045E, 0x0DF2), None);
+        assert_eq!(model_at(r"\\?\HID#VID_045E&PID_02FF&IG_00#a"), None);
+        assert_eq!(model_at(r"\\?\HID#VID_054C&PID_0268#a"), None);
     }
 }

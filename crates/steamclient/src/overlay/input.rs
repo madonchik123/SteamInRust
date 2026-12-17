@@ -921,7 +921,7 @@ unsafe extern "system" fn hook_raw_data(handle: *mut c_void, command: u32, data:
     unsafe { f(handle, command, data, size, header) }
 }
 
-/// Point the game modules' user32 imports at our hooks. Runs on every open,
+/// Point the game modules' imports at our hooks (these, and `hid.rs`'s). Runs on every open,
 /// so modules loaded later are covered too; already patched slots no longer
 /// match the real address and are left alone.
 fn patch_imports() {
@@ -937,6 +937,7 @@ fn patch_imports() {
             REAL[i].store(p as usize, Ordering::Release);
             table.push((p as usize, h.ours));
         }
+        table.extend(super::hid::hooks());
         let mut me = HMODULE::default();
         let _ = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, windows::core::PCWSTR(patch_imports as *const u16), &mut me);
         let mut modules = vec![HMODULE::default(); 1024];
