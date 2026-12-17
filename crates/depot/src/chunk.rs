@@ -125,6 +125,21 @@ mod tests {
     }
 
     #[test]
+    fn a_zstd_bomb_is_refused_before_it_fills_the_memory() {
+        // One 200-byte block that repeats a byte 13 million times; a block
+        // may hold 128 KiB at most (RUSTSEC-2026-0344).
+        const N: u8 = 100;
+        let mut block = vec![1 | 3 << 2 | (N & 0xf) << 4, N >> 4, 0, b'x', N, 0x54, 1, 0, 52];
+        block.extend([0xff; 2 * N as usize]);
+        block.push(1);
+        let mut bomb = b"VSZa\0\0\0\0\x28\xb5\x2f\xfd\0\x50".to_vec();
+        bomb.extend(&(1 | 2 << 1 | (block.len() as u32) << 3).to_le_bytes()[..3]);
+        bomb.extend(block);
+        let err = decompress(&bomb).map(|data| data.len()).unwrap_err().to_string();
+        assert!(err.contains("TooManyBytesGenerated"), "{err}");
+    }
+
+    #[test]
     fn decodes_a_zip_chunk() {
         use std::io::Write;
         let mut buf = std::io::Cursor::new(Vec::new());
