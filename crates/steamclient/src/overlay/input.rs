@@ -182,7 +182,7 @@ fn is_shortcut(vk: u16, lp: LPARAM) -> bool {
 
 /// The game's window is the one in front (the overlay mustn't open over
 /// something else the player switched to).
-fn foreground_is_ours() -> bool {
+pub fn foreground_is_ours() -> bool {
     use windows::Win32::System::Threading::GetCurrentProcessId;
     unsafe {
         let hwnd = GetForegroundWindow();
@@ -549,6 +549,51 @@ fn push_pointer(hwnd: HWND, x: i32, y: i32, button: Option<(u8, bool)>) {
         None => Input::Move { x, y },
     };
     shared::push_input(modifiers(), e);
+}
+
+/// A controller moves the pointer, by this many window heights. It's the real
+/// one: Windows tells the window, like for a mouse.
+pub fn pad_move(x: f32, y: f32) {
+    /// Less than a pixel to go, for the next time.
+    static REST: std::sync::Mutex<(f32, f32)> = std::sync::Mutex::new((0.0, 0.0));
+    let mut rest = REST.lock().unwrap_or_else(|e| e.into_inner());
+    if x == 0.0 && y == 0.0 {
+        *rest = (0.0, 0.0);
+        return;
+    }
+    let hwnd = HWND(HWND_NOW.load(Ordering::Acquire) as *mut c_void);
+    let (mut area, mut corner, mut p) = (RECT::default(), POINT::default(), POINT::default());
+    unsafe {
+        if GetClientRect(hwnd, &mut area).is_err() || !windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut corner).as_bool() || GetCursorPos(&mut p).is_err() {
+            return;
+        }
+    }
+    let height = area.bottom as f32;
+    let (dx, dy) = (rest.0 + x * height, rest.1 + y * height);
+    *rest = (dx.fract(), dy.fract());
+    let (dx, dy) = (dx as i32, dy as i32);
+    if dx != 0 || dy != 0 {
+        let x = (p.x + dx).clamp(corner.x, corner.x + (area.right - 1).max(0));
+        let y = (p.y + dy).clamp(corner.y, corner.y + (area.bottom - 1).max(0));
+        let _ = unsafe { SetCursorPos(x, y) };
+    }
+}
+
+/// A controller's A button: the left mouse button, where the pointer is.
+pub fn pad_click(down: bool) {
+    let hwnd = HWND(HWND_NOW.load(Ordering::Acquire) as *mut c_void);
+    let mut p = POINT::default();
+    unsafe {
+        if GetCursorPos(&mut p).is_err() || !windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut p).as_bool() {
+            return;
+        }
+    }
+    push_pointer(hwnd, p.x, p.y, Some((0, down)));
+}
+
+/// A controller scrolls, in wheel notches (up is positive).
+pub fn pad_scroll(notches: f32) {
+    shared::push_input(modifiers(), Input::Wheel { x: 0.0, y: notches });
 }
 
 fn clipboard_text() -> Option<String> {

@@ -26,6 +26,8 @@ mod input;
 mod hook;
 #[cfg(windows)]
 mod pad;
+#[cfg(windows)]
+mod sony;
 
 use wire::{Mesh, TexSet};
 
@@ -368,7 +370,7 @@ mod shared {
         with(|s| s.connected = true);
         crate::log!("overlay: connected to the app");
         super::pad::hook_loaded();
-        let mut guide = super::pad::Guide::new();
+        let mut pads = super::pad::Pads::new();
         let (mut last_pad, mut last_hook) = (std::time::Instant::now(), std::time::Instant::now());
         loop {
             if super::gave_up() {
@@ -394,15 +396,16 @@ mod shared {
             if !input.is_empty() {
                 wire::write_message(&mut &*f, &FromGame::Input { modifiers, events: input }.encode())?;
             }
-            // The Guide button opens and closes the overlay (B closes it).
-            if last_pad.elapsed() >= Duration::from_millis(50) {
+            // The Guide button opens and closes the overlay (B closes it);
+            // while it's open, controllers move its pointer.
+            let open = with(|s| s.open);
+            if last_pad.elapsed() >= Duration::from_millis(if open { 8 } else { 50 }) {
                 last_pad = std::time::Instant::now();
                 if last_hook.elapsed() >= Duration::from_secs(2) {
                     last_hook = last_pad;
                     super::pad::hook_loaded();
                 }
-                let open = with(|s| s.open);
-                match guide.poll(open) {
+                match pads.poll(open) {
                     Some(true) => set_open(!open, true, true),
                     Some(false) => set_open(false, true, true),
                     None => {}
