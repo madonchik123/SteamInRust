@@ -14,6 +14,7 @@ mod menu;
 mod paint;
 mod plugins;
 pub(crate) mod screens;
+pub(crate) mod screensaver;
 mod settings;
 
 use crate::app::SteamApp;
@@ -163,6 +164,7 @@ pub struct BigPicture {
     shot_wheel: f32,
     /// Plugin pages: the list, typing, a picked slider.
     plugins: plugins::PluginUi,
+    saver: screensaver::Screensaver,
 }
 
 impl BigPicture {
@@ -179,7 +181,7 @@ impl BigPicture {
         };
         // `--bp-page=store:<app>|game:<app>|install:<app>|shots:<app>|search|
         // friendsearch:<typed>|
-        // chat:<steam id>|library` opens a page right away (previews and checks).
+        // chat:<steam id>|library|screensaver` opens a page right away (previews and checks).
         // What follows the colon, as text (`friendsearch:cor`).
         let id_text = |arg: &str| arg.split_once(':').map(|(_, v)| v.to_string()).unwrap_or_default();
         if let Some(arg) = std::env::args().find_map(|a| a.strip_prefix("--bp-page=").map(String::from)) {
@@ -229,6 +231,8 @@ impl BigPicture {
                     bp.stack.push(Page::Plugin(arg.split_once(':').map(|x| x.1).unwrap_or("").to_string()));
                 }
                 "install" => bp.stack.push(Page::Install(id)),
+                // `screensaver:2`: the slideshow.
+                "screensaver" => bp.saver.show_now(id.clamp(1, 2) as u8),
                 _ => {}
             }
         }
@@ -247,6 +251,7 @@ impl BigPicture {
         self.menu = None;
         self.focus.current = None;
         self.focus.reset_ring();
+        self.saver = Default::default();
     }
 
     /// Up/down on a page from the normal window arrive as wheel turns over
@@ -434,6 +439,12 @@ impl BigPicture {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        }
+
+        let busy = matches!(self.page(), Page::Video(..)) || self.chat.sheet.is_some() || app.launch_question.is_some();
+        if self.saver.frame(app, ui, actions, !self.queued.is_empty(), busy) {
+            self.queued.clear();
+            return;
         }
 
         plugins::refresh(self, app, actions, now);

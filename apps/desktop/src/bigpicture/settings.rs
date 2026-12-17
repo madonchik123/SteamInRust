@@ -4,7 +4,7 @@
 //! Things that need typing, a file dialog or a browser stay there.
 
 use super::focus::{Dir, Place};
-use super::{BigPicture, Frame, paint};
+use super::{BigPicture, Frame, paint, screensaver};
 use crate::builtin::downloads::{DownloadSettings, Downloads};
 use crate::builtin::settings::{AppFlags, FpsCorner};
 use client::Command;
@@ -314,7 +314,7 @@ fn rows(bp: &mut BigPicture, f: &mut Frame) -> Vec<Row> {
             let lang = i18n::language();
             let langs = i18n::Lang::ALL;
             let other = langs[(langs.iter().position(|l| *l == lang).unwrap_or(0) + 1) % langs.len()];
-            vec![
+            let mut out = vec![
                 choice(t!("Interface size"), "", format!("{}%", (f.app.prefs.bigpicture_scale * 100.0).round() as u32), act(|_, f, _| {
                     let at = SIZES.iter().position(|x| (*x - f.app.prefs.bigpicture_scale).abs() < 0.01).unwrap_or(0);
                     f.app.prefs.bigpicture_scale = SIZES[(at + 1) % SIZES.len()];
@@ -337,9 +337,39 @@ fn rows(bp: &mut BigPicture, f: &mut Frame) -> Vec<Row> {
                         f.actions.push(Action::Navigate { page: "settings".into(), arg: None });
                     }),
                 },
-            ]
+            ];
+            let saver = saver_rows(f);
+            out.splice(3..3, saver);
+            out
         }
     }
+}
+
+/// The screensaver's settings: which one, and what only matters once it's on.
+fn saver_rows(f: &Frame) -> Vec<Row> {
+    let p = &f.app.prefs;
+    let name = match p.bigpicture_saver {
+        screensaver::OFF => t!("Off"),
+        screensaver::SLIDESHOW => t!("Games and screenshots"),
+        _ => t!("Bouncing logo"),
+    };
+    let mut out = vec![choice(t!("Screensaver"), t!("Shown when Big Picture hasn't been used for a while. Any button ends it."), name.to_string(), act(|_, f, _| {
+        f.app.prefs.bigpicture_saver = next_in(&[screensaver::OFF, screensaver::LOGO, screensaver::SLIDESHOW], f.app.prefs.bigpicture_saver);
+    }))];
+    if p.bigpicture_saver == screensaver::OFF {
+        return out;
+    }
+    out.push(choice(t!("Start after"), "", t!("{n} min", n = p.bigpicture_saver_minutes).to_string(), act(|_, f, _| {
+        f.app.prefs.bigpicture_saver_minutes = next_in(&screensaver::MINUTES, f.app.prefs.bigpicture_saver_minutes);
+    })));
+    if p.bigpicture_saver != screensaver::SLIDESHOW {
+        out.push(choice(t!("Logo"), t!("The white ones change color at every edge."), i18n::tr_dyn(p.bigpicture_saver_logo.name()).to_string(), act(|_, f, _| {
+            f.app.prefs.bigpicture_saver_logo = next_in(&screensaver::LOGOS, f.app.prefs.bigpicture_saver_logo);
+        })));
+    }
+    let kind = p.bigpicture_saver;
+    out.push(Row::Button { icon: icons::PLAY, label: t!("Show the screensaver now").to_string(), danger: false, checked: false, act: act(move |bp, _, _| bp.saver.show_now(kind)) });
+    out
 }
 
 fn nav_id(i: usize) -> Id {
