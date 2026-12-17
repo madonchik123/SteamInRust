@@ -10,7 +10,6 @@
 //! - While it's open, the D-pad goes from button to button, the left stick
 //!   moves the pointer, A clicks and the right stick scrolls.
 //! - PlayStation controllers (`sony.rs`) do all that too: PS, Circle, Cross.
-//!
 //!   Games that read their HID reports themselves pause too (`hid.rs`).
 //!
 //! Not covered: other DirectInput and Windows.Gaming.Input controllers; those
@@ -235,6 +234,7 @@ impl Pads {
     pub fn poll(&mut self, open: bool) -> Option<bool> {
         let elapsed = self.looked.elapsed().as_secs_f32().min(0.1);
         self.looked = Instant::now();
+        super::sony::EVERY_REPORT.store(open, Ordering::Relaxed);
         let pad = self.state();
         let pressed = pad.buttons & !self.held;
         self.held = pad.buttons;
@@ -284,6 +284,7 @@ impl Drop for Pads {
     /// Nobody is left to see the button let go: don't keep the controllers.
     fn drop(&mut self) {
         HELD.store(false, Ordering::Release);
+        super::sony::EVERY_REPORT.store(false, Ordering::Relaxed);
     }
 }
 

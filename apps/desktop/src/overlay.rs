@@ -14,6 +14,7 @@
 use ui::widgets::EditMenu;
 use i18n::t;
 use crate::app::SteamApp;
+use crate::power::Power;
 use client::Command;
 use egui::{Align, Align2, Color32, CornerRadius, Key, Layout, Margin, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use extensions::Action;
@@ -24,7 +25,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Instant;
 use ui::{Theme, icons, widgets as w};
-use crate::power::Power;
 
 /// The overlay's shortcut until the player picks another one (Steam's).
 pub const DEFAULT_HOTKEY: &str = "shift+Tab";

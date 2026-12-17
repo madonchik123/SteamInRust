@@ -8,7 +8,7 @@ use std::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::Win32::Devices::HumanInterfaceDevice::{HIDD_ATTRIBUTES, HidD_GetAttributes};
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{ERROR_IO_INCOMPLETE, GetLastError, HANDLE, SetLastError};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::core::{BOOL, s, w};
 
@@ -53,7 +53,15 @@ unsafe extern "system" fn read_file(file: HANDLE, buffer: *mut u8, len: u32, rea
 unsafe extern "system" fn overlapped_result(file: HANDLE, overlapped: *mut c_void, done: *mut u32, wait: BOOL) -> BOOL {
     let real: ResultFn = unsafe { std::mem::transmute(RESULT.load(Ordering::Acquire)) };
     let ok = unsafe { real(file, overlapped, done, wait) };
-    if ok.as_bool() {
+    if !ok.as_bool() {
+        let why = unsafe { GetLastError() };
+        if why != ERROR_IO_INCOMPLETE {
+            // Cancelled or unplugged: its buffer may be gone by the next time.
+            reading(overlapped as usize, None);
+        }
+        // The game's next question.
+        unsafe { SetLastError(why) };
+    } else {
         if let (Some(buffer), Some(n)) = (reading(overlapped as usize, None), unsafe { done.as_ref() }) {
             if super::pad::paused() {
                 unsafe { let_go(file, buffer as *mut u8, *n) };

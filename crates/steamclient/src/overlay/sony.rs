@@ -4,8 +4,11 @@
 
 use super::pad::{A, B, DOWN, GUIDE, LEFT, Pad, RIGHT, UP};
 use std::io::Read;
+use std::os::windows::io::AsRawHandle;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use windows::Win32::Devices::HumanInterfaceDevice::HidD_FlushQueue;
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::UI::Input::{GetRawInputDeviceInfoW, GetRawInputDeviceList, RAWINPUTDEVICELIST, RIDI_DEVICENAME, RIM_TYPEHID};
 
 /// What a controller last reported: the buttons, then a byte per stick axis.
@@ -13,6 +16,9 @@ use windows::Win32::UI::Input::{GetRawInputDeviceInfoW, GetRawInputDeviceList, R
 type Latest = Arc<AtomicU64>;
 const GONE: u64 = u64::MAX;
 const CENTERED: u64 = 0x8080_8080_0000;
+
+/// Read everything the controllers say: they move the overlay's pointer.
+pub static EVERY_REPORT: AtomicBool = AtomicBool::new(false);
 
 /// The controllers plugged in, each read by a thread of its own.
 #[derive(Default)]
@@ -45,11 +51,21 @@ impl Sony {
     }
 }
 
-/// Keep `latest` up to date until the controller is unplugged.
-fn read(mut file: std::fs::File, model: Model, latest: &AtomicU64) {
+/// Keep `latest` up to date until the controller is unplugged, or nobody else
+/// wants it any more.
+fn read(mut file: std::fs::File, model: Model, latest: &Latest) {
     // Windows wants room for the longest report (547 bytes over Bluetooth).
     let mut report = [0u8; 1024];
-    while let Ok(n) = file.read(&mut report) {
+    let handle = HANDLE(file.as_raw_handle());
+    while Arc::strong_count(latest) > 1 {
+        // A controller reports up to 1000 times a second. Until the overlay
+        // opens only its PS button matters: look now and then, at what it
+        // says by then.
+        if !EVERY_REPORT.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            let _ = unsafe { HidD_FlushQueue(handle) };
+        }
+        let Ok(n) = file.read(&mut report) else { break };
         if let Some(v) = parse(model, &report[..n]) {
             latest.store(v, Ordering::Relaxed);
         }
