@@ -305,7 +305,7 @@ impl BigPicture {
 
     fn remember(&mut self) {
         // Only page items: a tab remembered for a page would switch tabs on return.
-        if let Some(c) = self.focus.current.filter(|c| !TABS.iter().any(|t| tab_id(*t) == *c)) {
+        if let Some(c) = self.focus.current.filter(|c| !in_top_bar(*c)) {
             self.memory.insert(self.page().key(), c);
         }
     }
@@ -633,8 +633,7 @@ impl BigPicture {
         self.focus.begin(ui, if menu_open { None } else { dir }, press && !menu_open);
         // Up from a page into the tab bar lands on this page's tab (the
         // nearest one could be another tab, which would switch pages).
-        let is_tab = |id: Id| TABS.iter().any(|t| tab_id(*t) == id);
-        if self.focus.moved && before.is_some_and(|b| !is_tab(b)) && self.focus.current.is_some_and(is_tab) {
+        if self.focus.moved && before.is_some_and(|b| !in_top_bar(b)) && self.focus.current.is_some_and(in_top_bar) {
             self.focus.current = Some(tab_id(self.tab));
         }
 
@@ -806,7 +805,7 @@ impl BigPicture {
             }
         }
 
-        // Right: controller and account.
+        // Right: controller, screensaver and account.
         let right = bar.right() - pad;
         let me = f.app.state.me().cloned();
         let name = f.app.state.persona_name.clone();
@@ -818,9 +817,29 @@ impl BigPicture {
         if let Some(m) = &me {
             p.circle_stroke(av.center(), 25.5 * s, egui::Stroke::new(2.5 * s, crate::shell::status_color(&t, m)));
         }
-        let name_rect = paint::line(&p, pos2(av.left() - 14.0 * s, bar.center().y), Align2::RIGHT_CENTER, &name, w::font_semibold(21.0 * s), t.text, 260.0 * s);
+        let saver = f.app.prefs.bigpicture_saver;
+        let (sun, sun_gap) = if saver == screensaver::OFF { (0.0, 0.0) } else { (48.0 * s, 10.0 * s) };
+        // A long name gives way to the tabs (and what stands between them).
+        let room = av.left() - (bar.center().x + total / 2.0) - sun - 100.0 * s;
+        let name_rect = paint::line(&p, pos2(av.left() - 14.0 * s, bar.center().y), Align2::RIGHT_CENTER, &name, w::font_semibold(21.0 * s), t.text, room.clamp(60.0 * s, 260.0 * s));
+        let mut left = name_rect.left();
+        if saver != screensaver::OFF {
+            let r = Rect::from_center_size(pos2(left - sun_gap - sun / 2.0, bar.center().y), vec2(sun, sun));
+            left = r.left() + sun_gap;
+            let hit = self.focus.item(ui, saver_id(), r, screen, Place::Bar);
+            if hit.focused {
+                self.focus.ring_around(r, sun / 2.0);
+            }
+            if hit.activated {
+                self.saver.show_now(saver);
+            }
+            p.text(r.center(), Align2::CENTER_CENTER, icons::SUN_HORIZON, w::font(30.0 * s), w::mix(t.text_dim, t.text, hit.glow));
+            if hit.glow > 0.0 {
+                p.text(pos2(r.center().x, r.bottom() + 14.0 * s), Align2::CENTER_CENTER, t!("Show the screensaver now"), w::font_medium(16.0 * s), t.text_dim.gamma_multiply(hit.glow));
+            }
+        }
         if self.pads > 0 {
-            p.text(pos2(name_rect.left() - 20.0 * s, bar.center().y), Align2::RIGHT_CENTER, icons::CONTROLLER, w::font(28.0 * s), t.text_dim);
+            p.text(pos2(left - 20.0 * s, bar.center().y), Align2::RIGHT_CENTER, icons::CONTROLLER, w::font(28.0 * s), t.text_dim);
         }
     }
 
@@ -895,6 +914,16 @@ impl BigPicture {
         w::logo_as(&mut c, ui::brand::Logo::OutlineWhite, size);
         p.text(screen.center() + vec2(0.0, size * 0.75 + 20.0 * s), Align2::CENTER_TOP, t!("Big Picture"), w::font_bold(30.0 * s), t.text.gamma_multiply(fade));
     }
+}
+
+/// The sun beside your name: shows the screensaver.
+fn saver_id() -> Id {
+    Id::unique("bp-saver")
+}
+
+/// Whether this is in the top bar, not on the page.
+fn in_top_bar(id: Id) -> bool {
+    id == saver_id() || TABS.iter().any(|t| tab_id(*t) == id)
 }
 
 pub(crate) fn tab_id(tab: Tab) -> Id {

@@ -392,7 +392,7 @@ pub fn page(bp: &mut BigPicture, ui: &mut Ui, f: &mut Frame) -> f32 {
     let cur = bp.focus.current;
     let was = bp.settings.last_focus;
     let is_nav = |id: Option<Id>| (0..list.len()).any(|i| id == Some(nav_id(i)));
-    let is_tab = |id: Option<Id>| super::TABS.iter().any(|tab| id == Some(super::tab_id(*tab)));
+    let is_tab = |id: Option<Id>| id.is_some_and(super::in_top_bar);
     let from_row = was.is_some() && !is_nav(was) && !is_tab(was);
     let dir = bp.focus.last_dir;
     if bp.focus.moved && is_nav(cur) && from_row {

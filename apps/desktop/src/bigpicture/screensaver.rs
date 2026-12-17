@@ -53,6 +53,9 @@ pub struct Screensaver {
     kind: u8,
     /// The last button, key or mouse move.
     last_input: f64,
+    /// Once it runs: the mouse's last move, and whether it has been at rest.
+    last_move: f64,
+    rested: bool,
     /// "Show it now", or a preview: which one.
     start_now: Option<u8>,
     games: Vec<Slide>,
@@ -94,8 +97,7 @@ impl Screensaver {
             }
             return false;
         };
-        // The hand that pressed "Show it now" may still move the mouse.
-        let moved = now - since > 1.0 && ui.input(|i| i.pointer.delta().length() > 2.0);
+        let moved = self.moved(now, since, ui.input(|i| i.pointer.delta().length() > 2.0));
         let screen = ui.max_rect();
         ui.painter().rect_filled(screen, 0.0, Color32::BLACK);
         if pressed || busy || !front || moved || touched(ui) {
@@ -113,6 +115,18 @@ impl Screensaver {
             self.slideshow(app, ui, actions, now);
         }
         true
+    }
+
+    /// Whether a mouse move ends it. The hand that clicked "Show it now" may
+    /// still move: that doesn't count until the mouse came to rest, for 3
+    /// seconds at most.
+    fn moved(&mut self, now: f64, since: f64, moving: bool) -> bool {
+        if !moving {
+            self.rested |= now - self.last_move.max(since) > 0.5;
+            return false;
+        }
+        self.last_move = now;
+        self.rested || now - since > 3.0
     }
 
     fn start(&mut self, app: &mut SteamApp, actions: &mut Vec<Action>, kind: u8, now: f64) {
@@ -259,6 +273,20 @@ fn logo(ui: &mut Ui, screen: Rect, which: Logo, time: f64, fade: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hand_that_started_it_does_not_end_it() {
+        let mut s = Screensaver::default();
+        assert!(!s.moved(10.1, 10.0, true));
+        assert!(!s.moved(10.4, 10.0, false));
+        assert!(!s.moved(10.5, 10.0, true));
+        assert!(!s.moved(11.2, 10.0, false));
+        assert!(s.moved(11.3, 10.0, true));
+        // Never still: it ends after a while anyway.
+        let mut s = Screensaver::default();
+        assert!(!s.moved(12.9, 10.0, true));
+        assert!(s.moved(13.1, 10.0, true));
+    }
 
     #[test]
     fn the_logo_turns_around_at_the_edges() {
