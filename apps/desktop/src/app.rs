@@ -79,6 +79,8 @@ pub struct Prefs {
     pub bigpicture_saver_logo: ui::brand::Logo,
     /// Your own pictures bounce instead of the logo, and their files.
     pub bigpicture_saver_own: bool,
+    /// Also over a game in front that gets no input (Windows).
+    pub bigpicture_saver_games: bool,
     pub bigpicture_saver_pictures: Vec<std::path::PathBuf>,
     /// Which version of the logo the taskbar button and tray icon show.
     pub tray_icon: ui::brand::Logo,
@@ -185,6 +187,7 @@ impl Default for Prefs {
             bigpicture_saver_minutes: 5,
             bigpicture_saver_logo: ui::brand::Logo::CutoutWhite,
             bigpicture_saver_own: false,
+            bigpicture_saver_games: true,
             bigpicture_saver_pictures: Vec::new(),
             tray_icon: ui::brand::Logo::default(),
             show_in_dock: true,
