@@ -300,12 +300,18 @@ mod sound {
     pub fn unmute(_: &[String]) {}
 }
 
-/// Put our window exactly over the game's monitor, on top, and make sure a
-/// click on it never takes the focus from the game. False until it exists.
+/// Put our window over the game's monitor, on top, and make sure a click on
+/// it never takes the focus from the game. A plain pop-up without the border
+/// and round corners Windows 11 gives windows: they showed as a light line
+/// around the screen. It starts a pixel above the monitor: winit keeps a
+/// frameless window's top row for its shadow, where Windows draws a light
+/// line, so that row stays off the screen. False until it exists.
 #[cfg(windows)]
 fn place(rect: [i32; 4]) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowThreadProcessId, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW, GetWindowThreadProcessId, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
     };
     let title: Vec<u16> = TITLE.encode_utf16().chain(Some(0)).collect();
     // SAFETY: `title` is a NUL-terminated UTF-16 string that outlives the
@@ -318,7 +324,12 @@ fn place(rect: [i32; 4]) -> bool {
         }
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) as isize);
-        SetWindowPos(hwnd, HWND_TOPMOST, rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1], SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, ((style & !(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MAXIMIZEBOX | WS_MINIMIZEBOX)) | WS_POPUP) as isize);
+        for (what, value) in [(DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE), (DWMWA_WINDOW_CORNER_PREFERENCE as _, DWMWCP_DONOTROUND as u32)] {
+            DwmSetWindowAttribute(hwnd, what as u32, (&raw const value).cast(), size_of::<u32>() as u32);
+        }
+        SetWindowPos(hwnd, HWND_TOPMOST, rect[0], rect[1] - 1, rect[2] - rect[0], rect[3] - rect[1] + 1, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
     }
     true
 }
