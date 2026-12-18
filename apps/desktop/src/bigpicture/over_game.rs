@@ -7,7 +7,8 @@
 //! anti-cheat ones the official client runs among them, get a window on top
 //! that never takes the focus: nothing is injected, but it only shows over
 //! windowed and borderless games. Any input ends it, and also reaches the
-//! game, which keeps the focus throughout.
+//! game, which keeps the focus throughout. The game's sound is off while it
+//! shows, unless the settings say otherwise.
 
 use super::idle::Watch;
 use super::screensaver::{self, Screensaver};
@@ -34,6 +35,14 @@ struct On {
     placed: bool,
     /// The screensaver was started in the context that draws it.
     began: bool,
+    /// The game's sound sessions we muted, given back when it ends.
+    muted: Vec<String>,
+}
+
+impl Drop for On {
+    fn drop(&mut self) {
+        sound::unmute(&self.muted);
+    }
 }
 
 /// Was there any input since it started? Then the time without input is
@@ -84,7 +93,8 @@ impl OverGame {
         let inside = app.overlay.ingame.is_some();
         let rect = if inside { [0; 4] } else { foreground_monitor().unwrap_or_default() };
         if inside || rect[2] > rect[0] {
-            self.on = Some(On { started: Instant::now(), inside, rect, placed: false, began: false });
+            let muted = if p.bigpicture_saver_mute { sound::mute(foreground_pid()) } else { Vec::new() };
+            self.on = Some(On { started: Instant::now(), inside, rect, placed: false, began: false, muted });
         }
     }
 
@@ -205,6 +215,91 @@ fn foreground_monitor() -> Option<[i32; 4]> {
     None
 }
 
+/// The process of the window in front: the game.
+#[cfg(windows)]
+fn foreground_pid() -> u32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut pid = 0;
+    // SAFETY: plain calls; a missing window gives pid 0, which no sound has.
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
+    pid
+}
+
+#[cfg(not(windows))]
+fn foreground_pid() -> u32 {
+    0
+}
+
+/// Muting a game: Windows keeps a volume per program and output device
+/// (what the volume mixer shows).
+#[cfg(windows)]
+mod sound {
+    use windows::Win32::Media::Audio::{DEVICE_STATE_ACTIVE, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eRender};
+    use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
+    use windows::core::Interface;
+
+    /// Mute every sound of `pid` that isn't already, on every output.
+    /// Returns what was muted.
+    pub fn mute(pid: u32) -> Vec<String> {
+        let mut muted = Vec::new();
+        if pid != 0 {
+            each(|session, volume, id| {
+                // SAFETY: COM calls on interfaces `each` got from Windows.
+                if unsafe { session.GetProcessId() } == Ok(pid) && unsafe { volume.GetMute() }.is_ok_and(|m| !m.as_bool()) && unsafe { volume.SetMute(true, std::ptr::null()) }.is_ok() {
+                    muted.push(id);
+                }
+            });
+        }
+        muted
+    }
+
+    /// Give back the sound we muted.
+    pub fn unmute(muted: &[String]) {
+        if !muted.is_empty() {
+            // SAFETY: as in `mute`.
+            each(|_, volume, id| {
+                if muted.contains(&id) {
+                    let _ = unsafe { volume.SetMute(false, std::ptr::null()) };
+                }
+            });
+        }
+    }
+
+    /// Every sound session of every output, with its id.
+    fn each(mut f: impl FnMut(&IAudioSessionControl2, &ISimpleAudioVolume, String)) {
+        // SAFETY: COM is started on this thread first (a no-op when it
+        // already is); every pointer comes from Windows and is released by
+        // its wrapper, and the id's memory is freed once copied.
+        let _ = unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            (|| -> windows::core::Result<()> {
+                let devices = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)?.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+                for d in 0..devices.GetCount()? {
+                    let Ok(manager) = devices.Item(d)?.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
+                    let sessions = manager.GetSessionEnumerator()?;
+                    for s in 0..sessions.GetCount()? {
+                        let session = sessions.GetSession(s)?;
+                        let (Ok(control), Ok(volume)) = (session.cast::<IAudioSessionControl2>(), session.cast::<ISimpleAudioVolume>()) else { continue };
+                        let Ok(raw) = control.GetSessionInstanceIdentifier() else { continue };
+                        let id = raw.to_string().unwrap_or_default();
+                        CoTaskMemFree(Some(raw.0 as _));
+                        f(&control, &volume, id);
+                    }
+                }
+                Ok(())
+            })()
+        };
+    }
+}
+
+#[cfg(not(windows))]
+mod sound {
+    pub fn mute(_: u32) -> Vec<String> {
+        Vec::new()
+    }
+    pub fn unmute(_: &[String]) {}
+}
+
 /// Put our window exactly over the game's monitor, on top, and make sure a
 /// click on it never takes the focus from the game. False until it exists.
 #[cfg(windows)]
@@ -239,7 +334,7 @@ mod tests {
 
     #[test]
     fn input_since_it_started_ends_it() {
-        let on = On { started: Instant::now() - Duration::from_secs(30), inside: true, rect: [0; 4], placed: false, began: false };
+        let on = On { started: Instant::now() - Duration::from_secs(30), inside: true, rect: [0; 4], placed: false, began: false, muted: Vec::new() };
         // Five minutes and a half without input: still asleep.
         assert!(!woke(Duration::from_secs(330), &on));
         // A key 2 seconds ago.

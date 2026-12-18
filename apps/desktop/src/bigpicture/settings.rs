@@ -365,6 +365,9 @@ fn saver_rows(f: &Frame) -> Vec<Row> {
     // Only Windows tells how long since the last input.
     if cfg!(windows) {
         out.push(toggle(t!("Over games too"), t!("When the game in front gets no keyboard, mouse or controller input."), p.bigpicture_saver_games, act(|_, f, _| f.app.prefs.bigpicture_saver_games ^= true)));
+        if p.bigpicture_saver_games {
+            out.push(toggle(t!("Mute the game"), t!("While the screensaver shows over it."), p.bigpicture_saver_mute, act(|_, f, _| f.app.prefs.bigpicture_saver_mute ^= true)));
+        }
     }
     if p.bigpicture_saver != screensaver::SLIDESHOW {
         let (note, name) = if p.bigpicture_saver_own {
