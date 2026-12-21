@@ -313,6 +313,7 @@ impl SteamApp {
     pub fn new(cc: &eframe::CreationContext<'_>, link: Option<String>) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         ui::install_fonts(&cc.egui_ctx);
+        cc.egui_ctx.add_plugin(ScrollSpeed);
         // `--embed-windows` (with `--offscreen`): other windows (a game's
         // Properties…) draw inside the main one, so a preview can capture them.
         if offscreen() && std::env::args().any(|a| a == "--embed-windows") {
@@ -1373,17 +1374,8 @@ impl eframe::App for SteamApp {
         }
         self.preview_input(ctx, raw_input);
         let speed = self.prefs.scroll_speed.clamp(0.5, 3.0);
-        if (speed - 1.0).abs() > f32::EPSILON {
-            for event in &mut raw_input.events {
-                if let egui::Event::MouseWheel { delta, modifiers, .. } = event {
-                    // Ctrl/Cmd + wheel zooms; leave its speed alone.
-                    if !modifiers.command && !modifiers.ctrl {
-                        delta.x *= speed;
-                        delta.y *= speed;
-                    }
-                }
-            }
-        }
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(ScrollSpeed::ID), speed));
+        scale_wheel(raw_input, speed);
         self.bigpicture.feed_wheel(raw_input);
     }
 
@@ -1650,6 +1642,87 @@ enum WindowMode {
     Splash,
     SignIn,
     Main,
+}
+
+fn scale_wheel(raw_input: &mut egui::RawInput, speed: f32) {
+    if (speed - 1.0).abs() <= f32::EPSILON {
+        return;
+    }
+    for event in &mut raw_input.events {
+        if let egui::Event::MouseWheel { delta, modifiers, .. } = event {
+            // Ctrl/Cmd + wheel zooms; leave its speed alone.
+            if !modifiers.command && !modifiers.ctrl {
+                delta.x *= speed;
+                delta.y *= speed;
+            }
+        }
+    }
+}
+
+/// The scroll speed setting for the other windows (Friends & Chat, a game's
+/// Properties): eframe gives their input to `raw_input_hook` only for some
+/// of them, while every window's input passes through egui's plugins. The
+/// main window's is scaled in `raw_input_hook`, before Big Picture adds its
+/// own wheel events.
+struct ScrollSpeed;
+
+impl ScrollSpeed {
+    const ID: &str = "scroll_speed";
+}
+
+impl egui::Plugin for ScrollSpeed {
+    fn debug_name(&self) -> &'static str {
+        Self::ID
+    }
+
+    fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        if input.viewport_id != egui::ViewportId::ROOT {
+            let speed = ctx.data(|d| d.get_temp(egui::Id::unique(Self::ID))).unwrap_or(1.0);
+            scale_wheel(input, speed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod scroll_speed_tests {
+    use super::ScrollSpeed;
+    use egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, Plugin, RawInput, TouchPhase, ViewportId, vec2};
+
+    fn wheel(viewport_id: ViewportId, modifiers: Modifiers) -> RawInput {
+        RawInput {
+            viewport_id,
+            events: vec![Event::MouseWheel { unit: MouseWheelUnit::Line, delta: vec2(0.0, 1.0), phase: TouchPhase::Move, source: MouseWheelSource::Unknown, modifiers }],
+            ..Default::default()
+        }
+    }
+
+    fn dy(input: &RawInput) -> f32 {
+        match input.events[0] {
+            Event::MouseWheel { delta, .. } => delta.y,
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn other_windows_scroll_at_the_set_speed() {
+        let ctx = egui::Context::default();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(ScrollSpeed::ID), 2.5_f32));
+        let friends = ViewportId::from_hash_of("friends-window");
+
+        let mut input = wheel(friends, Modifiers::NONE);
+        ScrollSpeed.input_hook(&ctx, &mut input);
+        assert_eq!(dy(&input), 2.5);
+
+        // Ctrl + wheel zooms at its own speed.
+        let mut input = wheel(friends, Modifiers::CTRL);
+        ScrollSpeed.input_hook(&ctx, &mut input);
+        assert_eq!(dy(&input), 1.0);
+
+        // The main window is already scaled in `raw_input_hook`.
+        let mut input = wheel(ViewportId::ROOT, Modifiers::NONE);
+        ScrollSpeed.input_hook(&ctx, &mut input);
+        assert_eq!(dy(&input), 1.0);
+    }
 }
 
 #[cfg(test)]
