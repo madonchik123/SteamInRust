@@ -823,7 +823,17 @@ impl Library {
                 };
                 ui.label(w::body_s(t, hint, t.text_dim));
                 if w::button(ui, t, Some(icons::REFRESH), t!("Sync order from Steam"), w::Kind::Ghost, w::Size::Sm).clicked() {
-                    ws_order = installed_ids.clone();
+                    let steam_order = local::manage::workshop_steam_order(g);
+                    if !steam_order.is_empty() {
+                        ws_order = steam_order.into_iter().filter(|id| installed_ids.contains(id)).collect();
+                        for &id in &installed_ids {
+                            if !ws_order.contains(&id) {
+                                ws_order.push(id);
+                            }
+                        }
+                    } else {
+                        ws_order = installed_ids.clone();
+                    }
                     order_dirty = true;
                 }
             });
