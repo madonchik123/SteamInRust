@@ -313,7 +313,7 @@ impl SteamApp {
     pub fn new(cc: &eframe::CreationContext<'_>, link: Option<String>) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         ui::install_fonts(&cc.egui_ctx);
-        cc.egui_ctx.add_plugin(ScrollSpeed);
+        cc.egui_ctx.add_plugin(OtherWindowsScrollSpeed);
         // `--embed-windows` (with `--offscreen`): other windows (a game's
         // Properties…) draw inside the main one, so a preview can capture them.
         if offscreen() && std::env::args().any(|a| a == "--embed-windows") {
@@ -1374,7 +1374,7 @@ impl eframe::App for SteamApp {
         }
         self.preview_input(ctx, raw_input);
         let speed = self.prefs.scroll_speed.clamp(0.5, 3.0);
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(ScrollSpeed::ID), speed));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(OtherWindowsScrollSpeed::ID), speed));
         scale_wheel(raw_input, speed);
         self.bigpicture.feed_wheel(raw_input);
     }
@@ -1659,18 +1659,15 @@ fn scale_wheel(raw_input: &mut egui::RawInput, speed: f32) {
     }
 }
 
-/// The scroll speed setting for the other windows (Friends & Chat, a game's
-/// Properties): eframe gives their input to `raw_input_hook` only for some
-/// of them, while every window's input passes through egui's plugins. The
-/// main window's is scaled in `raw_input_hook`, before Big Picture adds its
-/// own wheel events.
-struct ScrollSpeed;
+/// eframe skips `raw_input_hook` for immediate viewports; egui's plugins
+/// see every viewport's input.
+struct OtherWindowsScrollSpeed;
 
-impl ScrollSpeed {
+impl OtherWindowsScrollSpeed {
     const ID: &str = "scroll_speed";
 }
 
-impl egui::Plugin for ScrollSpeed {
+impl egui::Plugin for OtherWindowsScrollSpeed {
     fn debug_name(&self) -> &'static str {
         Self::ID
     }
@@ -1685,7 +1682,7 @@ impl egui::Plugin for ScrollSpeed {
 
 #[cfg(test)]
 mod scroll_speed_tests {
-    use super::ScrollSpeed;
+    use super::OtherWindowsScrollSpeed;
     use egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, Plugin, RawInput, TouchPhase, ViewportId, vec2};
 
     fn wheel(viewport_id: ViewportId, modifiers: Modifiers) -> RawInput {
@@ -1703,25 +1700,28 @@ mod scroll_speed_tests {
         }
     }
 
-    #[test]
-    fn other_windows_scroll_at_the_set_speed() {
+    /// One wheel notch in `viewport_id` with the speed set to 2.5x.
+    fn scrolled(viewport_id: ViewportId, modifiers: Modifiers) -> f32 {
         let ctx = egui::Context::default();
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(ScrollSpeed::ID), 2.5_f32));
-        let friends = ViewportId::from_hash_of("friends-window");
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(OtherWindowsScrollSpeed::ID), 2.5_f32));
+        let mut input = wheel(viewport_id, modifiers);
+        OtherWindowsScrollSpeed.input_hook(&ctx, &mut input);
+        dy(&input)
+    }
 
-        let mut input = wheel(friends, Modifiers::NONE);
-        ScrollSpeed.input_hook(&ctx, &mut input);
-        assert_eq!(dy(&input), 2.5);
+    #[test]
+    fn friends_window_scrolls_at_the_set_speed() {
+        assert_eq!(scrolled(ViewportId::from_hash_of("friends-window"), Modifiers::NONE), 2.5);
+    }
 
-        // Ctrl + wheel zooms at its own speed.
-        let mut input = wheel(friends, Modifiers::CTRL);
-        ScrollSpeed.input_hook(&ctx, &mut input);
-        assert_eq!(dy(&input), 1.0);
+    #[test]
+    fn ctrl_wheel_zoom_keeps_its_own_speed() {
+        assert_eq!(scrolled(ViewportId::from_hash_of("friends-window"), Modifiers::CTRL), 1.0);
+    }
 
-        // The main window is already scaled in `raw_input_hook`.
-        let mut input = wheel(ViewportId::ROOT, Modifiers::NONE);
-        ScrollSpeed.input_hook(&ctx, &mut input);
-        assert_eq!(dy(&input), 1.0);
+    #[test]
+    fn main_window_is_left_to_raw_input_hook() {
+        assert_eq!(scrolled(ViewportId::ROOT, Modifiers::NONE), 1.0);
     }
 }
 
