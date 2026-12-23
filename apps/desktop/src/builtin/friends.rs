@@ -84,11 +84,9 @@ impl Extension for Friends {
                 Ok(()) => ctx.toast(t!("You're now friends")),
                 Err(e) => ctx.toast(t!("That invite link didn't work: {error}", error = e)),
             },
-            client::Event::UserSearch(r) => {
+            client::Event::UserSearch { text, result } if text == &self.find_sent => {
                 self.finding = false;
-                match (r, &mut self.found) {
-                    // Only results for what's in the box now.
-                    (Ok(page), _) if page.text != self.find_sent => {}
+                match (result, &mut self.found) {
                     // The next page adds to the list.
                     (Ok(page), Some(Ok(shown))) if page.page > 1 && page.text == shown.text => {
                         shown.users.extend(page.users.iter().cloned());
@@ -463,14 +461,14 @@ impl Friends {
         });
     }
 
-    /// Find someone by their profile name, as on Steam Community.
+    /// Find someone by profile name, SteamID64 or Steam Community URL.
     fn search_panel(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
         w::card(t).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(w::caption_text(t, t!("OR SEARCH FOR YOUR FRIEND")));
             ui.add_space(t.spacing.sm);
             let before = self.find.clone();
-            let r = w::search(ui, t, &mut self.find, t!("Profile name"), ui.available_width());
+            let r = w::search(ui, t, &mut self.find, t!("Profile name, SteamID64, or /id/…"), ui.available_width());
             let now = ui.input(|i| i.time);
             if self.find != before {
                 self.find_typed = now;
@@ -483,12 +481,16 @@ impl Friends {
                 self.finding = true;
                 self.found = None;
                 ctx.send(Command::SearchUsers { text: text.clone(), page: 1 });
-            } else if text != self.find_sent && !text.is_empty() {
+            } else if text != self.find_sent && text.chars().count() >= 2 {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
             }
-            if text.is_empty() {
+            if text.chars().count() < 2 {
                 self.found = None;
                 self.find_sent.clear();
+                self.finding = false;
+                return;
+            }
+            if text != self.find_sent {
                 return;
             }
             ui.add_space(t.spacing.sm);
@@ -502,11 +504,21 @@ impl Friends {
                 }
                 None => return,
                 Some(Err(e)) => {
-                    ui.label(w::body_s(t, t!("Search didn't work: {error}", error = e), t.danger));
+                    ui.label(w::body_s(t, t!("Search didn't work: {error}", error = i18n::tr_dyn(e)), t.danger));
                     return;
                 }
                 Some(Ok(found)) => found.clone(),
             };
+            let exact = found.exact.as_ref().map(|u| u.steam_id);
+            if let Some(user) = &found.exact {
+                ui.label(w::caption_text(t, t!("EXACT PROFILE MATCH")));
+                ui.add_space(t.spacing.xs);
+                self.found_row(ui, t, ctx, user);
+                if found.total == 0 {
+                    return;
+                }
+                ui.add_space(t.spacing.sm);
+            }
             // Your own friends with a matching name first: Steam ranks
             // strangers with the same name above them.
             let needle = found.text.to_lowercase();
@@ -516,7 +528,7 @@ impl Friends {
                 .iter()
                 .filter(|(_, r)| **r == model::Relationship::Friend)
                 .map(|(id, _)| ctx.state.persona(*id))
-                .filter(|p| p.name.to_lowercase().contains(&needle))
+                .filter(|p| Some(p.steam_id) != exact && p.name.to_lowercase().contains(&needle))
                 .map(|p| model::FoundUser { steam_id: p.steam_id, avatar: art::avatar(p.avatar_hash.as_deref()), name: p.name, ..Default::default() })
                 .collect();
             if found.users.is_empty() && mine.is_empty() {
@@ -533,7 +545,7 @@ impl Friends {
             }
             ui.label(w::body_s(t, t!("{n} profiles found", n = found.total), t.text_faint));
             ui.add_space(t.spacing.xs);
-            for u in found.users.iter().filter(|u| !mine.iter().any(|m| m.steam_id == u.steam_id)) {
+            for u in found.users.iter().filter(|u| Some(u.steam_id) != exact && !mine.iter().any(|m| m.steam_id == u.steam_id)) {
                 self.found_row(ui, t, ctx, u);
             }
             if (found.users.len() as u32) < found.total && found.page < 50 {

@@ -84,6 +84,7 @@ Steam's website" still works; it just isn't native yet.
 | --- | --- |
 | SteamInRust's own depot downloader (manifests, chunks, decryption, decompression) | Done |
 | Queue, pause, resume, cancel; the download survives a restart and resumes | Done. Cancelling frees the disk space it used |
+| Dismiss individual pending or queued entries from Download Manager | Done. Dismissal is local and persists across restarts. Restore dismissed entries from the manager. A dismissed transfer is shown when it starts; pause, cancel, and remove from queue are separate actions |
 | The right version for your system: the macOS package on a Mac, with app bundles and run permissions restored | Done |
 | On a Mac, pick the macOS or the Windows (Steam Play) version when installing, each with its download size, in both modes. An install that would download nothing (no files of that version for your account) is refused with an explanation | Done. Not yet tried on a Mac |
 | Separate network and disk speeds, and what it's doing (downloading, writing to disk, verifying) | Done |
@@ -145,6 +146,7 @@ All native, no web view.
 | Post a status for your friends from Friends activity, tagged with a game, like Steam's activity page | Done. Posting wasn't tried on a real account |
 | Community home with three sections: **Friends activity** (Steam's activity feed: screenshots, artwork, reviews, achievements, new games, posts), **Explore** (artwork, screenshots, broadcasts, guides, Workshop) and **Developers** (news from games you own) | Done |
 | Profiles: background (animated ones play), avatar frame, level, badges, showcases, comments (read and post), Steam's profile themes | Done. Animated avatar frames show as still pictures |
+| Profile discovery and wall permissions | Add Friends accepts a SteamID64, a Community profile URL, or `/id/<vanity>` and prioritizes exact matches. Steam shows which walls can be read and whether the signed-in viewer can post; an empty available wall is still shown |
 | On someone's profile: Add friend (or accept, cancel, remove), Message, and a More menu (copy the link, view on Steam, inventory, remove friend, block, report on Steam) | Done. Adding, removing and blocking weren't tested on a real account |
 | Edit your profile: General, Avatar (animated avatars and frames), Profile background (full screen or original size), Mini profile, Theme, Featured badge, and Steam's full Privacy page with its checkboxes | Done, with a preview before saving. The Showcase Manager isn't there yet. Saving wasn't tested on a real account |
 | Someone's games, wishlist, inventory, screenshots, artwork, videos, Workshop items and guides | Done. Other people's inventories load from Steam's community inventory endpoint (the connection's service refuses them) |

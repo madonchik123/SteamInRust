@@ -57,7 +57,7 @@ pub struct State {
     pub cloud_syncing: std::collections::HashSet<AppId>,
     /// Games whose Workshop items download before they start: (done, total, current title).
     pub workshop_preparing: HashMap<AppId, (u32, u32, String)>,
-    pub comments: HashMap<SteamId, Result<model::Comments, String>>,
+    pub comments: HashMap<SteamId, Result<Option<crate::social::ProfileWall>, String>>,
     pub badges: HashMap<SteamId, Result<model::Badges, String>>,
     pub notifications: Option<model::Notifications>,
     /// Your chat emoticons, stickers and effects (asked for once).
@@ -325,7 +325,7 @@ impl State {
             Event::AppNames(list) => self.app_names.extend(list.iter().cloned()),
             Event::Email { address, validated } => self.email = Some((address.clone(), *validated)),
             Event::Regions(_) => {}
-            Event::SteamCollections(_) | Event::SteamCollectionsSaved(_) | Event::QuickInvite(_) | Event::QuickInviteRedeemed { .. } | Event::UserSearch(_) => {}
+            Event::SteamCollections(_) | Event::SteamCollectionsSaved(_) | Event::QuickInvite(_) | Event::QuickInviteRedeemed { .. } | Event::UserSearch { .. } => {}
             Event::CloudSyncing { app_id } => {
                 self.workshop_preparing.remove(app_id);
                 self.cloud_syncing.insert(*app_id);

@@ -26,11 +26,14 @@ fn main() {
                 c.send(Command::SearchUsers { text: text.clone(), page: 1 });
                 c.send(Command::LoadQuickInvite { new: false });
             }
-            Event::UserSearch(r) => {
+            Event::UserSearch { result: r, .. } => {
                 left -= 1;
                 let r = r.expect("search");
                 println!("search \"{}\": {} matches, {} on page {}", r.text, r.total, r.users.len(), r.page);
-                for u in r.users.iter().take(5) {
+                if let Some(u) = &r.exact {
+                    println!("  exact match: {} | {}", u.steam_id, u.name);
+                }
+                for u in r.users.iter().filter(|u| r.exact.as_ref().is_none_or(|exact| exact.steam_id != u.steam_id)).take(5) {
                     println!("  {} | {} | avatar:{} | {:?}", u.steam_id, u.name, !u.avatar.is_empty(), u.details);
                 }
             }

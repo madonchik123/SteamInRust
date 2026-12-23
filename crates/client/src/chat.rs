@@ -105,7 +105,7 @@ pub async fn report(conn: &Connection, me: SteamId, to: ChatTarget, from: SteamI
 /// most used first.
 pub fn emoticons(list: &CMsgClientEmoticonList) -> Emoticons {
     let mut e = Emoticons {
-        emoticons: list.emoticons.iter().map(|x| OwnedEmote { name: x.name().trim_matches(':').to_string(), app_id: x.appid(), last_used: x.time_last_used(), use_count: x.use_count() }).collect(),
+        emoticons: list.emoticons.iter().filter_map(|x| Some(OwnedEmote { name: model::chat::emoticon_name(x.name())?.to_string(), app_id: x.appid(), last_used: x.time_last_used(), use_count: x.use_count() })).collect(),
         stickers: list.stickers.iter().map(|x| OwnedEmote { name: x.name().to_string(), app_id: x.appid(), last_used: x.time_last_used(), use_count: x.use_count() }).collect(),
         effects: list.effects.iter().map(|x| OwnedEmote { name: x.name().to_string(), app_id: x.appid(), ..Default::default() }).collect(),
     };

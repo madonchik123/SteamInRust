@@ -1118,11 +1118,8 @@ async fn online(
                     });
                 }
                 Some(Command::SearchUsers { text, page }) => st.with_web(sink, move |web, sink| async move {
-                    let result = match web {
-                        Ok(web) => crate::friends_add::search(&web, &text, page).await,
-                        Err(e) => Err(e),
-                    };
-                    sink(Event::UserSearch(result));
+                    let result = crate::friends_add::search(web.as_deref().map_err(Clone::clone), &text, page).await;
+                    sink(Event::UserSearch { text, result });
                 }),
                 Some(Command::LoadComments { steam_id, start }) => st.with_web(sink, move |web, sink| async move {
                     let result = crate::social::comments(web.as_deref().ok(), steam_id, start).await;
@@ -1154,24 +1151,23 @@ async fn online(
                     });
                 }
                 Some(Command::PostComment { steam_id, text }) => st.with_web(sink, move |web, sink| async move {
-                    let result = match web {
-                        Ok(w) => crate::social::post_comment(&w, steam_id, &text).await,
-                        Err(e) => Err(e),
+                    let result = match &web {
+                        Ok(w) => crate::social::post_comment(w, steam_id, &text).await,
+                        Err(e) => Err(e.clone()),
                     };
                     let ok = result.is_ok();
                     sink(Event::CommentPosted { steam_id, result: result.map(|_| ()) });
                     if ok {
-                        let w = crate::market::Web::anonymous();
-                        sink(Event::Comments { steam_id, result: crate::social::comments(Some(&w), steam_id, 0).await });
+                        sink(Event::Comments { steam_id, result: crate::social::comments(web.as_deref().ok(), steam_id, 0).await });
                     }
                 }),
                 Some(Command::DeleteComment { steam_id, comment_id }) => st.with_web(sink, move |web, sink| async move {
-                    let result = match web {
-                        Ok(w) => crate::social::delete_comment(&w, steam_id, comment_id).await,
-                        Err(e) => Err(e),
+                    let result = match &web {
+                        Ok(w) => crate::social::delete_comment(w, steam_id, comment_id).await,
+                        Err(e) => Err(e.clone()),
                     };
                     match result {
-                        Ok(page) => sink(Event::Comments { steam_id, result: Ok(page) }),
+                        Ok(_) => sink(Event::Comments { steam_id, result: crate::social::comments(web.as_deref().ok(), steam_id, 0).await }),
                         Err(e) => sink(Event::Error(format!("Couldn't delete the comment: {e}"))),
                     }
                 }),

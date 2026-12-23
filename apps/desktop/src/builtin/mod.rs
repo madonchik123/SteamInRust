@@ -8,6 +8,7 @@ pub mod community_home;
 pub mod friends;
 pub mod chat;
 pub(crate) mod downloads;
+pub(crate) mod emoticons;
 mod gallery;
 pub mod hub;
 mod idle;

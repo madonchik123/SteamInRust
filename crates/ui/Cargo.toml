@@ -6,7 +6,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-egui = { workspace = true, features = ["serde"] }
+egui = { workspace = true, features = ["serde", "monochrome_emoji_fonts"] }
+# Enable color glyphs in egui's existing text renderer for native emoji fonts.
+epaint = { version = "0.37", features = ["color_fonts"] }
 serde = { workspace = true, features = ["rc"] }
 i18n.workspace = true
 toml.workspace = true

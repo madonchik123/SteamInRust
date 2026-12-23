@@ -11,19 +11,52 @@ fn http(web: Option<&Web>) -> reqwest::Client {
     web.map(|w| w.http.clone()).unwrap_or_default()
 }
 
-/// A page of comments, newest first. `Err` carries Steam's reason, e.g.
-/// "This profile is private." or comments being turned off.
-pub async fn comments(web: Option<&Web>, steam_id: SteamId, start: u32) -> Result<model::Comments, String> {
-    let v: Value = http(web)
+#[derive(Debug, Clone)]
+pub struct ProfileWall {
+    pub page: model::Comments,
+    pub can_post: bool,
+}
+
+const COMMENTS_UNAVAILABLE: &str = "Comments aren't available";
+
+/// Steam can return an empty successful AJAX page even for a profile with no
+/// wall. The signed-in profile HTML is the authority for whether the viewer
+/// gets the thread and its composer. A visible thread may be read-only.
+pub async fn comments(web: Option<&Web>, steam_id: SteamId, start: u32) -> Result<Option<ProfileWall>, String> {
+    let http = http(web);
+    let error = |_| COMMENTS_UNAVAILABLE.to_string();
+    let timeout = std::time::Duration::from_secs(12);
+    let body = http.get(format!("{COMMUNITY}/profiles/{steam_id}/")).timeout(timeout)
+        .send().await.map_err(error)?.error_for_status().map_err(error)?.text().await.map_err(error)?;
+    let Some(can_post) = wall_permission(&body, steam_id)? else { return Ok(None) };
+    let v: Value = http
         .get(format!("{COMMUNITY}/comment/Profile/render/{steam_id}/-1/"))
         .query(&[("start", start.to_string()), ("count", "20".to_string())])
+        .timeout(timeout)
         .send()
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(error)?
+        .error_for_status().map_err(error)?
         .json()
         .await
-        .map_err(|_| "Comments aren't available".to_string())?;
-    page(&v)
+        .map_err(error)?;
+    Ok(Some(ProfileWall { page: page(&v)?, can_post: can_post && web.is_some() }))
+}
+
+fn wall_permission(html: &str, steam_id: SteamId) -> Result<Option<bool>, String> {
+    let prefix = format!("id=\"commentthread_Profile_{steam_id}");
+    if html.contains(&format!("{prefix}_area\"")) {
+        return Ok(Some(html.contains(&format!("{prefix}_textarea\""))));
+    }
+    // No thread on a recognizable profile (e.g. private or comments off).
+    // A login/error page or unexpected HTML does not establish availability.
+    let id = steam_id.to_string();
+    let profile = between(html, "g_rgProfileData = ", "\n").and_then(|raw| serde_json::from_str::<Value>(raw.trim().trim_end_matches(';')).ok());
+    if profile.as_ref().and_then(|p| p.get("steamid")).and_then(Value::as_str) == Some(id.as_str()) {
+        Ok(None)
+    } else {
+        Err(COMMENTS_UNAVAILABLE.into())
+    }
 }
 
 fn page(v: &Value) -> Result<model::Comments, String> {
@@ -58,8 +91,7 @@ pub fn parse_comments(html: &str) -> Vec<model::Comment> {
                 url.starts_with("http").then_some(url)
             });
             let time = between(block, "data-timestamp=\"", "\"").and_then(|t| t.parse().ok()).unwrap_or(0);
-            let text_start = block.find("class=\"commentthread_comment_text\"")?;
-            let text = between(&block[text_start..], ">", "</div>").unwrap_or_default().trim().to_string();
+            let text = crate::hub::element(block, "<div class=\"commentthread_comment_text\"")?.trim().to_string();
             Some(model::Comment { id, author: account + BASE_ID, name: unescape(&name), avatar, time, html: text })
         })
         .collect()
@@ -522,6 +554,34 @@ mod tests {
         assert_eq!(badges.items[0].title, "Power Player");
         assert_eq!(badges.items[0].detail, "340 XP");
         assert_eq!(badges.items[0].icon.as_deref(), Some("https://x/13.png"));
+    }
+
+    #[test]
+    fn profile_wall_separates_visibility_posting_and_empty_pages() {
+        let id = 76561197967511585;
+        let profile = format!("g_rgProfileData = {{\"steamid\":\"{id}\"}};\n");
+        let thread = format!("{profile}<div id=\"commentthread_Profile_{id}_area\"></div>");
+        let composer = format!("{thread}<textarea id=\"commentthread_Profile_{id}_textarea\"></textarea>");
+        assert_eq!(super::wall_permission(&composer, id), Ok(Some(true)));
+        assert_eq!(super::wall_permission(&thread, id), Ok(Some(false)));
+        assert_eq!(super::wall_permission(&profile, id), Ok(None));
+        assert_eq!(super::wall_permission(&format!("{profile}<div class=\"profile_private_info\"></div>"), id), Ok(None));
+        assert!(super::wall_permission("<html>Sign in</html>", id).is_err());
+        let empty = serde_json::json!({"success": true, "total_count": 0, "comments_html": ""});
+        assert_eq!(super::page(&empty).unwrap().total, 0);
+        let private = serde_json::json!({"success": false, "error": "This profile is private."});
+        assert!(super::page(&private).is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "uses public Steam Community endpoints"]
+    async fn live_profile_walls() {
+        let web = super::Web::anonymous();
+        assert!(super::comments(Some(&web), 76561197967511585, 0).await.unwrap().is_none());
+        assert!(super::comments(Some(&web), 76561197960287930, 0).await.unwrap().is_none());
+        let wall = super::comments(Some(&web), 76561197960435530, 0).await.unwrap().unwrap();
+        assert!(!wall.can_post);
+        assert!(wall.page.total > 0);
     }
 }
 

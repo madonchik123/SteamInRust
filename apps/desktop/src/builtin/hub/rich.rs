@@ -5,6 +5,7 @@
 //! Plain inline text styling follows `ui::widgets::markup`; this adds the
 //! block parts (pictures, quotes) and links, which a single label can't do.
 
+use crate::builtin::emoticons;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, CornerRadius, Sense, Stroke, Ui, vec2};
 use ui::{Theme, icons, widgets as w};
@@ -44,6 +45,8 @@ pub struct Style {
     pub spoiler: bool,
     pub dim: bool,
     pub color: Option<Color32>,
+    /// This span holds one Steam Economy name rather than literal text.
+    pub emoticon: bool,
     /// Index into [`Doc::links`].
     pub link: Option<usize>,
 }
@@ -81,6 +84,14 @@ struct Parser {
 }
 
 impl Parser {
+    fn emoticon(&mut self, name: &str) {
+        if let Some(name) = model::chat::emoticon_name(name) {
+            self.para.push(Span { text: format!(":{name}:"), style: Style { emoticon: true, ..self.style } });
+        } else {
+            self.text(name);
+        }
+    }
+
     fn text(&mut self, s: &str) {
         if s.is_empty() {
             return;
@@ -423,6 +434,11 @@ fn handle_bbcode(p: &mut Parser, name: &str, tag: &str, closing: bool, after: &s
             let (_, used) = raw("[/previewimg]");
             return Some(used);
         }
+        "emoticon" => {
+            let (name, used) = raw("[/emoticon]");
+            p.emoticon(name.trim());
+            return Some(used);
+        }
         "code" => {
             let (code, used) = raw("[/code]");
             p.push_block(Block::Code(decode(code.trim_matches('\n'))));
@@ -496,10 +512,12 @@ fn handle_html(p: &mut Parser, name: &str, tag: &str, closing: bool, after: &str
         }
         "img" => {
             let src = attr(tag, "src").unwrap_or_default();
-            if has("emoticon") || src.contains("/emoticon/") {
-                // Small inline emoticons: their name as text.
-                if let Some(alt) = attr(tag, "alt") {
-                    p.text(&alt);
+            if has("emoticon") || src.contains("/economy/emoticon/") || src.contains("/economy/emoticonlarge/") {
+                let name = attr(tag, "alt").or_else(|| {
+                    src.split(['?', '#']).next()?.rsplit_once('/').map(|(_, name)| name.to_string())
+                });
+                if let Some(name) = name {
+                    p.emoticon(&name);
                 }
             } else if crate::links::validate_http_url(&src).is_some() {
                 p.push_block(Block::Image(src));
@@ -630,10 +648,11 @@ fn strip(html: &str) -> String {
 
 // ---------- layout ----------
 
-fn job(t: &Theme, spans: &[Span], size: f32, color: Color32, width: f32, reveal: bool) -> (LayoutJob, Vec<Option<usize>>) {
+fn job(ui: &Ui, t: &Theme, spans: &[Span], size: f32, reveal: bool) -> (LayoutJob, Vec<Option<usize>>, Vec<InlineEmoticon>) {
     let mut job = LayoutJob::default();
-    job.wrap.max_width = width;
+    job.wrap.max_width = ui.available_width();
     let mut links = Vec::new();
+    let mut emoticons = Vec::new();
     for s in spans {
         let st = s.style;
         let fs = match st.heading {
@@ -642,7 +661,7 @@ fn job(t: &Theme, spans: &[Span], size: f32, color: Color32, width: f32, reveal:
             3 => size * 1.12,
             _ => size,
         };
-        let mut c = st.color.unwrap_or(if st.dim { t.text_dim } else { color });
+        let mut c = st.color.unwrap_or(if st.dim { t.text_dim } else { t.text });
         if st.link.is_some() {
             c = t.accent;
         }
@@ -662,10 +681,25 @@ fn job(t: &Theme, spans: &[Span], size: f32, color: Color32, width: f32, reveal:
         if st.heading > 0 {
             f.line_height = Some(fs * 1.6);
         }
-        job.append(&s.text, 0.0, f);
+        if st.emoticon && (!st.spoiler || reveal)
+            && let Some(texture) = emoticons::texture(ui.ctx(), &s.text, egui::Vec2::splat(fs), false)
+        {
+            emoticons.push(InlineEmoticon { cursor: egui::text::CCursor::end_of_str(&job.text), size: fs, texture });
+            // Reserve a one-em inline slot, laid out alongside links and text.
+            f.color = Color32::TRANSPARENT;
+            job.append("\u{2003}", 0.0, f);
+        } else {
+            job.append(&s.text, 0.0, f);
+        }
         links.push(st.link);
     }
-    (job, links)
+    (job, links, emoticons)
+}
+
+struct InlineEmoticon {
+    cursor: egui::text::CCursor,
+    size: f32,
+    texture: egui::load::SizedTexture,
 }
 
 /// Draw a document. Returns a link the user clicked (to open natively when
@@ -674,6 +708,23 @@ pub fn show(ui: &mut Ui, t: &Theme, doc: &Doc, size: f32) -> Option<Click> {
     let mut clicked = None;
     show_blocks(ui, t, &doc.blocks, &doc.links, size, &mut clicked, 0);
     clicked
+}
+
+/// Use the same inline markup on profile comments without loading media from
+/// links or embeds. Steam Economy emoticons are the only inline images here.
+pub fn profile_comment(ui: &mut Ui, t: &Theme, html: &str) {
+    fn remove_media(blocks: &mut Vec<Block>) {
+        blocks.retain_mut(|block| match block {
+            Block::Image(_) | Block::Video(_) => false,
+            Block::Quote(inner) => { remove_media(inner); true }
+            _ => true,
+        });
+    }
+    let mut doc = parse(html);
+    remove_media(&mut doc.blocks);
+    if let Some(Click::Link(url)) = show(ui, t, &doc, t.typography.body_m.size) {
+        crate::links::open_http(&url);
+    }
 }
 
 fn show_blocks(ui: &mut Ui, t: &Theme, blocks: &[Block], links: &[String], size: f32, clicked: &mut Option<Click>, depth: usize) {
@@ -686,7 +737,7 @@ fn show_blocks(ui: &mut Ui, t: &Theme, blocks: &[Block], links: &[String], size:
                 let width = ui.available_width();
                 let id = ui.next_auto_id();
                 let reveal = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-                let (job, link_of) = job(t, spans, size, t.text, width, reveal);
+                let (job, link_of, emoticons) = job(ui, t, spans, size, reveal);
                 let sections: Vec<std::ops::Range<usize>> = job.sections.iter().map(|s| s.byte_range.start.0..s.byte_range.end.0).collect();
                 let text = job.text.clone();
                 let galley = ui.painter().layout_job(job);
@@ -699,7 +750,14 @@ fn show_blocks(ui: &mut Ui, t: &Theme, blocks: &[Block], links: &[String], size:
                     link_of.get(s).copied().flatten()
                 });
                 let has_spoiler = spans.iter().any(|s| s.style.spoiler);
-                ui.painter().galley(rect.min, galley, t.text);
+                ui.painter().galley(rect.min, galley.clone(), t.text);
+                for emote in emoticons {
+                    let mut cursor = emote.cursor;
+                    cursor.prefer_next_row = true;
+                    let pos = galley.pos_from_cursor(cursor).translate(rect.min.to_vec2());
+                    let slot = egui::Rect::from_center_size(egui::pos2(pos.left() + emote.size * 0.5, pos.center().y), egui::Vec2::splat(emote.size));
+                    emoticons::paint(ui, slot, emote.texture);
+                }
                 if let Some(l) = hovered_link {
                     let url = links.get(l).cloned().unwrap_or_default();
                     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&url);
@@ -764,6 +822,15 @@ fn show_blocks(ui: &mut Ui, t: &Theme, blocks: &[Block], links: &[String], size:
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn community_emoticons_are_inline_and_keep_their_fallback() {
+        let doc = super::parse(r#"Hi <img src="https://community.fastly.steamstatic.com/economy/emoticon/thehorse" alt=":thehorse:" class="emoticon"> <b>[emoticon]steamhappy[/emoticon]</b> 😀"#);
+        let super::Block::Para(spans) = &doc.blocks[0] else { panic!("expected inline content") };
+        assert_eq!(doc.blocks.len(), 1);
+        assert_eq!(spans.iter().map(|s| s.text.as_str()).collect::<String>(), "Hi :thehorse: :steamhappy: 😀");
+        assert_eq!(spans.iter().filter(|s| s.style.emoticon).count(), 2);
+        assert!(spans.iter().any(|s| s.text == ":steamhappy:" && s.style.bold));
+    }
     use super::*;
 
     fn text(doc: &Doc) -> String {

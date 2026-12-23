@@ -1219,7 +1219,7 @@ fn inner(s: &str, at: usize) -> Option<&str> {
 
 /// The inside of the first element with this exact opening text
 /// (e.g. `<div class="subSectionDesc"`).
-fn element<'a>(s: &'a str, open: &str) -> Option<&'a str> {
+pub(crate) fn element<'a>(s: &'a str, open: &str) -> Option<&'a str> {
     inner(s, s.find(open)?)
 }
 

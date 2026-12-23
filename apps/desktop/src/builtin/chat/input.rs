@@ -349,8 +349,12 @@ fn grid(ui: &mut Ui, t: &Theme, items: &[(String, bool)], size: f32) -> Option<(
             if resp.hovered() {
                 ui.painter().rect_filled(r, t.corner_small(), t.surface_hover);
             }
-            let url = if *sticker { model::chat::sticker_url(name) } else { model::chat::emoticon_url(name, false) };
-            egui::Image::new(url).paint_at(ui, r.shrink(t.spacing.xs / 2.0));
+            let image = r.shrink(t.spacing.xs / 2.0);
+            if *sticker {
+                egui::Image::new(model::chat::sticker_url(name)).paint_at(ui, image);
+            } else {
+                crate::builtin::emoticons::cell(ui, t, image, name);
+            }
             let tip = if *sticker { name.clone() } else { format!(":{name}:") };
             if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 clicked = Some((name.clone(), *sticker));
@@ -446,13 +450,20 @@ fn picker(ui: &mut Ui, t: &Theme, env: &Env, to: ChatTarget, input: &mut String,
     w::search(ui, t, &mut mem.picker_search, t!("Search"), width);
     ui.add_space(t.spacing.xs);
     let q = mem.picker_search.trim().to_lowercase();
-    let Some(e) = env.state.emoticons.clone() else {
+    let inventory = env.state.emoticons.as_ref();
+    if inventory.is_none() {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(w::body_s(t, t!("Loading your emoticons…"), t.text_dim));
         });
-        return;
-    };
+        if mem.picker_tab != PickerTab::Emoticons {
+            return;
+        }
+    }
+    // Unicode emoji can be inserted even when Steam hasn't supplied the
+    // account's owned emoticons yet.
+    let empty_inventory = model::Emoticons::default();
+    let e = inventory.unwrap_or(&empty_inventory);
     let matches = |n: &str| q.is_empty() || n.to_lowercase().contains(&q);
     let empty = |ui: &mut Ui, text: &str| {
         ui.add(egui::Label::new(w::body_s(t, text, t.text_dim)).wrap());
@@ -475,7 +486,7 @@ fn picker(ui: &mut Ui, t: &Theme, env: &Env, to: ChatTarget, input: &mut String,
             }
             PickerTab::Emoticons => {
                 let items: Vec<(String, bool)> = e.emoticons.iter().filter(|x| matches(&x.name)).map(|x| (x.name.clone(), false)).collect();
-                if e.emoticons.is_empty() {
+                if inventory.is_some() && e.emoticons.is_empty() {
                     empty(ui, t!("You don't have any emoticons yet. You get them from trading cards and the Points Shop."));
                 }
                 if let Some((n, _)) = grid(ui, t, &items, t.dense(34.0)) {

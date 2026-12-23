@@ -749,7 +749,8 @@ enum Do {
 struct Cell {
     /// One of your own screenshots.
     file: Option<PathBuf>,
-    url: Option<String>,
+    /// Steam Economy name; the flag distinguishes stickers from emoticons.
+    emote: Option<(String, bool)>,
     glyph: Option<&'static str>,
     mine: bool,
     /// Fill the cell (screenshots) instead of fitting inside it (emoticons).
@@ -827,8 +828,13 @@ impl Body<'_> {
                     None => w::skeleton(&self.ui, self.t, shown, radius),
                 }
             }
-            if let Some(url) = &cell.url {
-                egui::Image::new(url.clone()).paint_at(&self.ui, shown.shrink(8.0 * s));
+            if let Some((name, sticker)) = &cell.emote {
+                let rect = shown.shrink(8.0 * s);
+                if *sticker {
+                    egui::Image::new(model::chat::sticker_url(name)).paint_at(&self.ui, rect);
+                } else {
+                    crate::builtin::emoticons::cell(&self.ui, self.t, rect, name);
+                }
             }
             if let Some(g) = cell.glyph {
                 self.ui.painter().text(shown.center(), Align2::CENTER_CENTER, g, w::font(size.y * 0.55), self.t.text);
@@ -925,8 +931,7 @@ fn pictures(parts: &[Part], out: &mut Vec<String>) {
 }
 
 fn emoticon_cell(name: &str, sticker: bool, mine: bool, act: Do) -> Cell {
-    let url = if sticker { model::chat::sticker_url(name) } else { model::chat::emoticon_url(name, false) };
-    Cell { file: None, url: Some(url), glyph: None, mine, cover: false, act }
+    Cell { file: None, emote: Some((name.to_string(), sticker)), glyph: None, mine, cover: false, act }
 }
 
 /// Draw the open sheet and do what was chosen.
@@ -1097,7 +1102,7 @@ pub fn show_sheet(bp: &mut BigPicture, ui: &mut Ui, f: &mut Frame, screen: Rect)
                 _ => {
                     let mut cells: Vec<Cell> = items.into_iter().map(|(n, sticker)| emoticon_cell(&n, sticker, false, Do::Pick(n.clone(), sticker))).collect();
                     if tab == PickerTab::Emoticons {
-                        cells.extend(chat::EMOJI.iter().map(|e| Cell { file: None, url: None, glyph: Some(*e), mine: false, cover: false, act: Do::Emoji(e) }));
+                        cells.extend(chat::EMOJI.iter().map(|e| Cell { file: None, emote: None, glyph: Some(*e), mine: false, cover: false, act: Do::Emoji(e) }));
                     }
                     b.grid("emoticons", cells, vec2(84.0 * s, 84.0 * s));
                 }
@@ -1121,7 +1126,7 @@ pub fn show_sheet(bp: &mut BigPicture, ui: &mut Ui, f: &mut Frame, screen: Rect)
             if shots.is_empty() {
                 b.note(t!("No screenshots found"), 2);
             }
-            let cells = shots.into_iter().map(|path| Cell { file: Some(path.clone()), url: None, glyph: None, mine: false, cover: true, act: Do::Open(SheetKind::Confirm(Outgoing::Picture(path))) }).collect();
+            let cells = shots.into_iter().map(|path| Cell { file: Some(path.clone()), emote: None, glyph: None, mine: false, cover: true, act: Do::Open(SheetKind::Confirm(Outgoing::Picture(path))) }).collect();
             b.grid("shots", cells, vec2(280.0 * s, 158.0 * s));
             // A file dialog needs a mouse or keyboard.
             if bp.device != Device::Pad {

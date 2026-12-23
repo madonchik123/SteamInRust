@@ -1067,11 +1067,13 @@ pub struct QuickInvite {
     pub expires: u32,
 }
 
-/// A page of profiles found by name.
+/// An exact identifier match and/or a page of display-name matches.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UserSearch {
     pub text: String,
     pub page: u32,
+    #[serde(default)]
+    pub exact: Option<FoundUser>,
     /// Matches in all, across pages (Steam shows 20 a page).
     pub total: u32,
     pub users: Vec<FoundUser>,
@@ -2317,10 +2319,11 @@ pub mod chat {
         let inner_text = || unescape(inner).trim().to_string();
         match name {
             "emoticon" => {
-                let n = inner_text();
-                let n = n.trim_matches(':').to_string();
-                if !n.is_empty() {
-                    out.push(Part::Emoticon(n));
+                let text = inner_text();
+                if let Some(name) = emoticon_name(&text) {
+                    out.push(Part::Emoticon(name.to_string()));
+                } else {
+                    out.push(Part::Text(text));
                 }
             }
             "sticker" => {
@@ -2430,27 +2433,29 @@ pub mod chat {
         }
     }
 
-    /// The first `:name:` in `s`: where, how long, and the name. Names are
-    /// letters, digits and `_`, with at least one letter (so times like
-    /// 12:30:45 stay text).
+    /// Steam's chat also uses U+02D0 instead of ASCII colons. Bare ASCII
+    /// numeric codes are ambiguous with times; explicit Steam markup isn't.
     fn emoticon_at(s: &str) -> Option<(usize, usize, String)> {
-        let b = s.as_bytes();
-        let mut i = 0;
-        while i < b.len() {
-            if b[i] == b':' {
-                let mut j = i + 1;
-                while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
-                    j += 1;
-                }
-                if j < b.len() && b[j] == b':' && j - i > 2 && b[i + 1..j].iter().any(|c| c.is_ascii_alphabetic()) {
-                    return Some((i, j + 1 - i, s[i + 1..j].to_string()));
-                }
-                i = j.max(i + 1);
-            } else {
-                i += 1;
+        for (at, open) in s.match_indices([':', 'ː']) {
+            let tail = &s[at + open.len()..];
+            let end = tail.bytes().take_while(|&c| emote_char(c)).count();
+            let Some(close) = tail[end..].chars().next().filter(|c| matches!(c, ':' | 'ː')) else { continue };
+            let name = &tail[..end];
+            if emoticon_name(name).is_some() && (open == "ː" || close == 'ː' || !name.bytes().all(|c| c.is_ascii_digit())) {
+                return Some((at, open.len() + end + close.len_utf8(), name.to_string()));
             }
         }
         None
+    }
+
+    fn emote_char(c: u8) -> bool {
+        c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')
+    }
+
+    /// A safe Steam Economy asset name, optionally wrapped in Steam colons.
+    pub fn emoticon_name(code: &str) -> Option<&str> {
+        let name = code.trim_matches([':', 'ː']);
+        (!name.is_empty() && name.len() <= 128 && name.bytes().all(emote_char)).then_some(name)
     }
 
     fn merge(parts: Vec<Part>) -> Vec<Part> {
@@ -2485,9 +2490,13 @@ pub mod chat {
 
     const ECONOMY: &str = "https://community.akamai.steamstatic.com/economy";
 
-    /// An emoticon's picture (small, or the large one).
-    pub fn emoticon_url(name: &str, large: bool) -> String {
-        format!("{ECONOMY}/{}/{}", if large { "emoticonlarge" } else { "emoticon" }, name.trim_matches(':'))
+    /// Steam's name-based Economy assets. Some older emoticons only have a
+    /// regular asset; Fastly is Steam Community's alternate CDN.
+    pub fn emoticon_urls(code: &str, large: bool) -> impl Iterator<Item = String> + '_ {
+        let paths: &[&str] = if large { &["emoticonlarge", "emoticon"] } else { &["emoticon"] };
+        emoticon_name(code).into_iter().flat_map(move |name| {
+            [ECONOMY, "https://community.fastly.steamstatic.com/economy"].into_iter().flat_map(move |base| paths.iter().map(move |path| format!("{base}/{path}/{name}")))
+        })
     }
     pub fn sticker_url(name: &str) -> String {
         format!("{ECONOMY}/sticker/{name}")
@@ -2511,11 +2520,8 @@ pub mod chat {
                     rest = &rest[at + len..];
                 }
                 Some((at, len, _)) => {
-                    // Not one of yours: keep it as text, but look again
-                    // from its closing colon (it may open the next one).
-                    let keep = at + len - 1;
-                    out.push_str(&escape(&rest[..keep]));
-                    rest = &rest[keep..];
+                    out.push_str(&escape(&rest[..at + len]));
+                    rest = &rest[at + len..];
                 }
                 None => {
                     out.push_str(&escape(rest));
@@ -2615,6 +2621,21 @@ pub mod chat {
             assert_eq!(super::links(&parts), vec!["https://store.steampowered.com/app/620/Portal_2/".to_string(), "https://x.y/z".to_string()]);
             // No previews for links inside code.
             assert!(super::links(&rich("[code]https://a.b/c[/code]")).is_empty());
+        }
+
+        #[test]
+        fn steam_emoticons_preserve_unicode_and_mixed_text() {
+            use Part::*;
+            assert_eq!(rich("👩🏽‍💻  ːthehorseː\n:ab-1: [emoticon]42[/emoticon] :unknown: 12:30:45"), vec![
+                Text("👩🏽‍💻  ".into()), Emoticon("thehorse".into()), Text("\n".into()),
+                Emoticon("ab-1".into()), Text(" ".into()), Emoticon("42".into()), Text(" ".into()),
+                Emoticon("unknown".into()), Text(" 12:30:45".into()),
+            ]);
+            assert_eq!(rich("[code]:thehorse: 😀[/code]"), vec![Code(":thehorse: 😀".into())]);
+            assert_eq!(rich("[emoticon]../unsafe[/emoticon]"), vec![Text("../unsafe".into())]);
+            assert_eq!(emoticon_urls("../unsafe", true).count(), 0);
+            assert!(emoticon_urls("ːthehorseː", true).nth(1).unwrap().ends_with("/emoticon/thehorse"));
+            assert_eq!(compose("😀 ːthehorseː", |name| name == "thehorse"), "😀 [emoticon]thehorse[/emoticon]");
         }
 
         #[test]

@@ -659,11 +659,11 @@ pub enum Event {
     SteamCollections(Result<Vec<model::SteamCollection>, String>),
     /// Result of [`Command::SaveSteamCollections`].
     SteamCollectionsSaved(Result<(), String>),
-    /// Comments on a profile, or why they can't be shown (private, turned off).
-    Comments { steam_id: SteamId, result: Result<model::Comments, String> },
+    /// The profile wall as Steam exposes it to this viewer, if present.
+    Comments { steam_id: SteamId, result: Result<Option<social::ProfileWall>, String> },
     QuickInvite(Result<model::QuickInvite, String>),
     QuickInviteRedeemed { steam_id: SteamId, result: Result<(), String> },
-    UserSearch(Result<model::UserSearch, String>),
+    UserSearch { text: String, result: Result<model::UserSearch, String> },
     CommentPosted { steam_id: SteamId, result: Result<(), String> },
     ServerInfo { addr: String, result: Result<crate::a2s::ServerInfo, String> },
     Blocked { steam_id: SteamId, result: Result<bool, String> },

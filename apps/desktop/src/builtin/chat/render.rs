@@ -3,6 +3,7 @@
 //! chat effects, then preview cards for its links.
 
 use super::{ChatUi, Env, Msg, cards, media};
+use crate::builtin::emoticons;
 use client::ChatTarget;
 use egui::{Margin, RichText, Sense, Stroke, Ui, vec2};
 use extensions::Action;
@@ -19,11 +20,11 @@ pub(super) fn body(ui: &mut Ui, t: &Theme, env: &Env, to: ChatTarget, m: &Msg, n
     let emotes = parts.iter().filter(|p| matches!(p, Part::Emoticon(_))).count();
     let only_emotes = emotes > 0 && emotes <= 3 && parts.iter().all(|p| matches!(p, Part::Emoticon(_)) || matches!(p, Part::Text(s) if s.trim().is_empty()));
     if only_emotes {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for p in &parts {
                 if let Part::Emoticon(n) = p {
                     let s = t.dense(48.0);
-                    ui.add(egui::Image::new(model::chat::emoticon_url(n, true)).fit_to_exact_size(vec2(s, s))).on_hover_text(format!(":{n}:"));
+                    emoticons::inline(ui, t, n, s, true);
                 }
             }
         });
@@ -160,10 +161,7 @@ fn piece(ui: &mut Ui, r: &mut Ctx, p: &Part) {
     let t = r.t;
     match p {
         Part::Text(s) => words(ui, t, s, |w| RichText::new(w).font(text_font(t)).color(t.text)),
-        Part::Emoticon(n) => {
-            let s = t.typography.body_m.size * 1.45;
-            ui.add(egui::Image::new(model::chat::emoticon_url(n, false)).fit_to_exact_size(vec2(s, s))).on_hover_text(format!(":{n}:"));
-        }
+        Part::Emoticon(n) => emoticons::inline(ui, t, n, t.typography.body_m.size * 1.45, false),
         Part::Link { url, text } => link(ui, r, url, text, false),
         Part::Mention { text, .. } => {
             ui.label(RichText::new(text).font(text_font(t)).color(t.accent).strong());

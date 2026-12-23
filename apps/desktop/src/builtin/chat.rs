@@ -403,9 +403,12 @@ fn reactions(ui: &mut Ui, t: &Theme, env: &Env, to: ChatTarget, m: &Msg) {
             if r.mine {
                 ui.painter().rect_stroke(rect, t.radius_of(c), egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
             }
-            let url = if r.sticker { model::chat::sticker_url(&r.name) } else { model::chat::emoticon_url(&r.name, false) };
             let ir = Rect::from_min_size(pos2(rect.left() + pad, rect.center().y - img / 2.0), vec2(img, img));
-            egui::Image::new(url).paint_at(ui, ir);
+            if r.sticker {
+                egui::Image::new(model::chat::sticker_url(&r.name)).paint_at(ui, ir);
+            } else {
+                super::emoticons::cell(ui, t, ir, &r.name);
+            }
             ui.painter().galley(pos2(ir.right() + t.spacing.xs, rect.center().y - g.size().y / 2.0), g, look.text);
             let tip = if r.mine { t!("You reacted with :{name}: (click to take it back)", name = r.name) } else { t!("React with :{name}:", name = r.name) };
             if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
