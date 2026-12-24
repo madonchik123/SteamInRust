@@ -108,7 +108,8 @@ enum Dialog {
 }
 
 /// Library filters like Steam's: any choice within a group, every group must match.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
 struct AdvFilters {
     /// 0 installed, 1 not installed, 2 played, 3 never played.
     play: BTreeSet<u8>,
@@ -117,7 +118,14 @@ struct AdvFilters {
     features: BTreeSet<u32>,
     deck: BTreeSet<u8>,
     /// Systems the game has a version for ("windows", "macos", "linux").
+    #[serde(deserialize_with = "known_systems")]
     systems: BTreeSet<&'static str>,
+}
+
+/// Saved system names, leaving out any this version doesn't know.
+fn known_systems<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeSet<&'static str>, D::Error> {
+    let saved = BTreeSet::<String>::deserialize(d)?;
+    Ok(SYSTEMS.into_iter().filter(|os| saved.contains(*os)).collect())
 }
 
 impl AdvFilters {
@@ -204,6 +212,11 @@ struct Saved {
     steam_base: Collections,
     /// "Installed games first" turned off.
     installed_mixed: bool,
+    /// The page bar's filter buttons: the filters popup, "Recent games" and
+    /// "Ready to play".
+    filters: AdvFilters,
+    recent: bool,
+    ready_only: bool,
 }
 
 /// Collections by Steam id ("favorite", "hidden", "uc-…"): name and games.
@@ -584,6 +597,9 @@ impl Extension for Library {
             pending_shortcuts: self.shortcut_after_install.clone(),
             steam_base: self.steam_base.clone(),
             installed_mixed: self.installed_mixed,
+            filters: self.adv.clone(),
+            recent: self.recent,
+            ready_only: self.filter == Filter::Installed,
         })
         .ok()
     }
@@ -609,6 +625,9 @@ impl Extension for Library {
         self.shortcut_after_install = saved.pending_shortcuts;
         self.steam_base = saved.steam_base;
         self.installed_mixed = saved.installed_mixed;
+        self.adv = saved.filters;
+        self.recent = saved.recent;
+        self.filter = if saved.ready_only { Filter::Installed } else { Filter::All };
     }
 }
 
@@ -2232,6 +2251,48 @@ mod install_library_tests {
         assert_eq!(InstallDialog::pick_library(&libs, &[], |l| *l == c, free), c);
         // None writable: still a choice (the window says why it can't go on).
         assert_eq!(InstallDialog::pick_library(&libs, &libs, |_| false, free), d);
+    }
+}
+
+#[cfg(test)]
+mod saved_filter_tests {
+    use super::*;
+
+    fn restarted(l: &Library) -> Library {
+        let mut next = Library::default();
+        next.load(&l.save().unwrap());
+        next
+    }
+
+    #[test]
+    fn filter_buttons_survive_a_restart() {
+        let adv = AdvFilters { play: [0, 2].into(), kinds: ["game".to_string()].into(), genres: [1, 23].into(), features: [2].into(), deck: [3].into(), systems: ["windows", "linux"].into() };
+        let l = Library { adv: adv.clone(), recent: true, filter: Filter::Installed, ..Default::default() };
+        let mut next = restarted(&l);
+        assert_eq!(next.adv, adv);
+        assert!(next.recent);
+        assert!(next.filter == Filter::Installed);
+        // Turned off again: that is kept too.
+        next.adv = AdvFilters::default();
+        next.recent = false;
+        next.filter = Filter::All;
+        let last = restarted(&next);
+        assert_eq!(last.adv.count(), 0);
+        assert!(!last.recent);
+        assert!(last.filter == Filter::All);
+    }
+
+    #[test]
+    fn other_versions_saves_still_load() {
+        // From before the filters were saved.
+        let mut l = Library::default();
+        l.load(r#"{"favorites":[10]}"#);
+        assert_eq!(l.favorites, [10].into());
+        assert!(l.adv.count() == 0 && !l.recent && l.filter == Filter::All);
+        // A system this version doesn't know is left out; the rest stays.
+        l.load(r#"{"favorites":[10],"filters":{"genres":[1],"systems":["linux","other"]}}"#);
+        assert_eq!(l.favorites, [10].into());
+        assert_eq!(l.adv, AdvFilters { genres: [1].into(), systems: ["linux"].into(), ..Default::default() });
     }
 }
 
