@@ -84,8 +84,8 @@ pub(crate) fn install_blocker(o: &model::OwnedApp) -> Option<String> {
 
 /// Why an installed game can't start here (the Windows version of an
 /// anti-cheat game on a Mac, or no runner left), or `None`.
-pub(crate) fn blocked_launch(o: &model::OwnedApp, dir: &std::path::Path) -> Option<String> {
-    match client::launch_mode_peek(o, dir)? {
+pub(crate) fn blocked_launch(o: &model::OwnedApp, dir: &std::path::Path, launch_index: Option<usize>) -> Option<String> {
+    match client::launch_mode_peek(o, dir, launch_index)? {
         client::LaunchMode::AntiCheatOnMac { anti_cheat } => Some(t!("Uses {name}. Games with anti-cheat can't run on a Mac.", name = anti_cheat).to_string()),
         client::LaunchMode::Unsupported { reason } => Some(i18n::tr_dyn(&reason).to_string()),
         _ => None,
@@ -1810,7 +1810,7 @@ impl Library {
             Some(g) if self.needs_update(ctx, &g) => MainAction::Update,
             Some(_) if ctx.state.cloud_syncing.contains(&id) => MainAction::Syncing,
             Some(_) if ctx.state.first_time_setup.contains_key(&id) => MainAction::FirstTimeSetup,
-            Some(g) if owned.and_then(|o| blocked_launch(o, &g.install_dir)).is_some() => MainAction::Unavailable,
+            Some(g) if owned.and_then(|o| blocked_launch(o, &g.install_dir, self.launch_index(id))).is_some() => MainAction::Unavailable,
             Some(_) => MainAction::Play,
             None if owned.is_some_and(steamplay::wine_would_help) => match self.wine_progress() {
                 Some(f) => MainAction::WineInstalling(f),
@@ -1826,7 +1826,7 @@ impl Library {
     pub(crate) fn unavailable_reason(&self, ctx: &Ctx, id: AppId) -> Option<String> {
         let owned = ctx.state.apps.as_ref().and_then(|a| a.get(&id))?;
         match ctx.local.games.iter().find(|g| g.app_id == id) {
-            Some(g) => blocked_launch(owned, &g.install_dir),
+            Some(g) => blocked_launch(owned, &g.install_dir, self.launch_index(id)),
             None => install_blocker(owned),
         }
     }

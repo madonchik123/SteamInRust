@@ -34,7 +34,7 @@ fn main() {
             Event::Apps(apps) => {
                 match apps.iter().find(|a| a.app_id == app_id) {
                     Some(a) => {
-                        println!("{} ({app_id}) is in the library: {:?} categories {:?}", a.name, client::launch_mode(a, &dir), a.categories);
+                        println!("{} ({app_id}) is in the library: {:?} categories {:?}", a.name, client::launch_mode(a, &dir, None), a.categories);
                         for o in &a.launch {
                             println!("  launch option: {} {} [{}]", o.executable, o.arguments, o.os_list);
                         }

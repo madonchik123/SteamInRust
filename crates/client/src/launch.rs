@@ -39,18 +39,19 @@ pub enum LaunchMode {
     Unsupported { reason: String },
 }
 
-/// How Play will start this game. Reads the install folder (anti-cheat
-/// files, the executable's bitness), so callers should cache it.
-pub fn mode(app: &OwnedApp, install_dir: &Path) -> LaunchMode {
+/// How Play will start this game with the player's launch option
+/// (`launch_index`, `None` for the default). Reads the install folder
+/// (anti-cheat files, the executable's bitness), so callers should cache it.
+pub fn mode(app: &OwnedApp, install_dir: &Path, launch_index: Option<usize>) -> LaunchMode {
     if crate::compat::SUPPORTED {
         if let Some(os) = crate::compat::installed_platform(app.app_id, install_dir) {
-            return compat_mode(app, install_dir, &os, &crate::compat::load(), &crate::compat::runners());
+            return compat_mode(app, install_dir, launch_index, &os, &crate::compat::load(), &crate::compat::runners());
         }
     }
     if let Some(ac) = anti_cheat(app, install_dir) {
         return LaunchMode::OfficialSteam { anti_cheat: ac };
     }
-    let Some(exe) = executable(app, install_dir) else {
+    let Some(exe) = executable(app, install_dir, launch_index) else {
         return LaunchMode::NoSteam { reason: "no launch option for this system".into() };
     };
     let Some(is64) = exe_bitness(&exe) else {
@@ -68,7 +69,7 @@ pub fn mode(app: &OwnedApp, install_dir: &Path) -> LaunchMode {
 }
 
 /// How the Windows version (`os`) of a game installed on a Mac starts.
-fn compat_mode(app: &OwnedApp, install_dir: &Path, os: &str, cfg: &crate::compat::Config, runners: &[crate::compat::Runner]) -> LaunchMode {
+fn compat_mode(app: &OwnedApp, install_dir: &Path, launch_index: Option<usize>, os: &str, cfg: &crate::compat::Config, runners: &[crate::compat::Runner]) -> LaunchMode {
     if os != "windows" {
         return LaunchMode::Unsupported { reason: "This is another system's version of the game".into() };
     }
@@ -79,7 +80,7 @@ fn compat_mode(app: &OwnedApp, install_dir: &Path, os: &str, cfg: &crate::compat
     let Some(runner) = crate::compat::runner_for(app.app_id, cfg, runners) else {
         return LaunchMode::Unsupported { reason: "Install CrossOver or Wine to play the Windows version".into() };
     };
-    let Some(exe) = executable_for(app, install_dir, "windows") else {
+    let Some(exe) = executable_for(app, install_dir, launch_index, "windows") else {
         return LaunchMode::Unsupported { reason: "no launch option for this system".into() };
     };
     let Some(is64) = pe_is_64bit(&exe) else {
@@ -112,31 +113,33 @@ fn exe_bitness(path: &Path) -> Option<bool> {
     path.is_file().then_some(true)
 }
 
+/// A game, its install folder and the player's launch option.
+type ModeKey = (AppId, PathBuf, Option<usize>);
 /// What [`mode_cached`] remembers.
-static MODE_CACHE: Mutex<Option<std::collections::HashMap<(AppId, PathBuf), (Instant, LaunchMode)>>> = Mutex::new(None);
+static MODE_CACHE: Mutex<Option<std::collections::HashMap<ModeKey, (Instant, LaunchMode)>>> = Mutex::new(None);
 /// Games whose mode is being worked out in the background.
-static MODE_PENDING: Mutex<Option<std::collections::HashSet<(AppId, PathBuf)>>> = Mutex::new(None);
+static MODE_PENDING: Mutex<Option<std::collections::HashSet<ModeKey>>> = Mutex::new(None);
 /// How long a remembered mode counts as current.
 const MODE_FRESH: Duration = Duration::from_secs(60);
 
-fn mode_lookup(key: &(AppId, PathBuf)) -> Option<(bool, LaunchMode)> {
+fn mode_lookup(key: &ModeKey) -> Option<(bool, LaunchMode)> {
     let cache = MODE_CACHE.lock().unwrap();
     cache.as_ref()?.get(key).map(|(at, m)| (at.elapsed() < MODE_FRESH, m.clone()))
 }
 
-fn mode_store(key: (AppId, PathBuf), m: LaunchMode) {
+fn mode_store(key: ModeKey, m: LaunchMode) {
     MODE_CACHE.lock().unwrap().get_or_insert_with(Default::default).insert(key, (Instant::now(), m));
 }
 
 /// Work the mode out on a background thread (once at a time per game).
-fn mode_refresh(app: &OwnedApp, install_dir: &Path) {
-    let key = (app.app_id, install_dir.to_path_buf());
+fn mode_refresh(app: &OwnedApp, install_dir: &Path, launch_index: Option<usize>) {
+    let key = (app.app_id, install_dir.to_path_buf(), launch_index);
     if !MODE_PENDING.lock().unwrap().get_or_insert_with(Default::default).insert(key.clone()) {
         return;
     }
     let (owned, k) = (app.clone(), key.clone());
     let spawned = std::thread::Builder::new().name("launch-mode".into()).spawn(move || {
-        let m = mode(&owned, &k.1);
+        let m = mode(&owned, &k.1, k.2);
         mode_store(k.clone(), m);
         MODE_PENDING.lock().unwrap().get_or_insert_with(Default::default).remove(&k);
     });
@@ -147,17 +150,17 @@ fn mode_refresh(app: &OwnedApp, install_dir: &Path) {
 
 /// [`mode`], remembered: a stale answer is returned at once and refreshed in
 /// the background. Only the very first ask for a game waits for it.
-pub fn mode_cached(app: &OwnedApp, install_dir: &Path) -> LaunchMode {
-    let key = (app.app_id, install_dir.to_path_buf());
+pub fn mode_cached(app: &OwnedApp, install_dir: &Path, launch_index: Option<usize>) -> LaunchMode {
+    let key = (app.app_id, install_dir.to_path_buf(), launch_index);
     match mode_lookup(&key) {
         Some((fresh, m)) => {
             if !fresh {
-                mode_refresh(app, install_dir);
+                mode_refresh(app, install_dir, launch_index);
             }
             m
         }
         None => {
-            let m = mode(app, install_dir);
+            let m = mode(app, install_dir, launch_index);
             mode_store(key, m.clone());
             m
         }
@@ -166,10 +169,10 @@ pub fn mode_cached(app: &OwnedApp, install_dir: &Path) -> LaunchMode {
 
 /// [`mode_cached`] for UI drawn every frame: never waits (reading the install
 /// folder can take tens of milliseconds); `None` until the first answer is in.
-pub fn mode_peek(app: &OwnedApp, install_dir: &Path) -> Option<LaunchMode> {
-    let found = mode_lookup(&(app.app_id, install_dir.to_path_buf()));
+pub fn mode_peek(app: &OwnedApp, install_dir: &Path, launch_index: Option<usize>) -> Option<LaunchMode> {
+    let found = mode_lookup(&(app.app_id, install_dir.to_path_buf(), launch_index));
     if !found.as_ref().is_some_and(|(fresh, _)| *fresh) {
-        mode_refresh(app, install_dir);
+        mode_refresh(app, install_dir, launch_index);
     }
     found.map(|(_, m)| m)
 }
@@ -255,12 +258,12 @@ fn scan_markers(dir: &Path, depth: u32) -> Option<&'static str> {
 
 // ---------------------------------------------------------- spawning
 
-fn executable(app: &OwnedApp, install_dir: &Path) -> Option<PathBuf> {
-    executable_for(app, install_dir, model::THIS_OS)
+fn executable(app: &OwnedApp, install_dir: &Path, launch_index: Option<usize>) -> Option<PathBuf> {
+    executable_for(app, install_dir, launch_index, model::THIS_OS)
 }
 
-fn executable_for(app: &OwnedApp, install_dir: &Path, os: &str) -> Option<PathBuf> {
-    let opt = app.launch.iter().find(|o| o.runs_on(os) && !o.executable.is_empty())?;
+fn executable_for(app: &OwnedApp, install_dir: &Path, launch_index: Option<usize>, os: &str) -> Option<PathBuf> {
+    let opt = pick_launch_option(app, install_dir, launch_index, os)?;
     Some(program(&install_dir.join(normalize(&opt.executable))))
 }
 
@@ -438,15 +441,17 @@ impl LaunchArgs {
     }
 }
 
-/// Pick the launch option at `preferred` if valid and matching the OS filter,
-/// otherwise fall back to the first matching option.
-fn pick_launch_option<'a>(app: &'a OwnedApp, preferred: Option<usize>, windows_compat: bool) -> Option<&'a model::LaunchOption> {
-    let matches = |o: &model::LaunchOption| {
-        !o.executable.is_empty() && if windows_compat { o.runs_on("windows") } else { o.runs_on_this_os() }
-    };
+/// Pick the launch option at `preferred` if valid and made for `os`, otherwise
+/// the first one for `os` whose program is installed: some games list
+/// developer builds that aren't shipped before the real one (#262). When
+/// none is there, the first one for `os`, so the error can name it.
+fn pick_launch_option<'a>(app: &'a OwnedApp, install_dir: &Path, preferred: Option<usize>, os: &str) -> Option<&'a model::LaunchOption> {
+    let matches = |o: &model::LaunchOption| !o.executable.is_empty() && o.runs_on(os);
+    let installed = |o: &model::LaunchOption| program(&install_dir.join(normalize(&o.executable))).is_file();
     preferred
         .and_then(|i| app.launch.get(i))
         .filter(|o| matches(o))
+        .or_else(|| app.launch.iter().find(|o| matches(o) && installed(o)))
         .or_else(|| app.launch.iter().find(|o| matches(o)))
 }
 
@@ -470,7 +475,7 @@ pub fn spawn_with_steamclient(app: &OwnedApp, install_dir: &Path, args: &LaunchA
     // the game's PATH, as it can find Valve's under the official client.
     #[cfg(windows)]
     {
-        let is64 = exe_is_64bit(app, install_dir).unwrap_or(true);
+        let is64 = exe_is_64bit(app, install_dir, args.launch_index).unwrap_or(true);
         if let Some(dir) = steamclient_dll(is64).and_then(|d| d.parent().map(Path::to_path_buf)) {
             if let Some(path) = path_with_dll_dir(&dir, std::env::var_os("PATH").as_deref()) {
                 cmd.env("PATH", path);
@@ -534,7 +539,7 @@ pub fn compat_runner(app: &OwnedApp) -> Result<(crate::compat::Runner, PathBuf),
 pub fn spawn_compat(app: &OwnedApp, install_dir: &Path, args: &LaunchArgs, how: &CompatLaunch) -> Result<Child, String> {
     use crate::compat::{self, windows_path};
     let connect = safe_connect_args(&args.connect)?;
-    let opt = pick_launch_option(app, args.launch_index, true)
+    let opt = pick_launch_option(app, install_dir, args.launch_index, "windows")
         .ok_or_else(|| format!("{} has no Windows launch option", app.name))?;
     let (runner, prefix) = compat_runner(app)?;
     let exe = install_dir.join(normalize(&opt.executable));
@@ -595,7 +600,7 @@ fn quote_args(args: &[String]) -> String {
 }
 
 fn command(app: &OwnedApp, install_dir: &Path, extra_args: &str, connect: &[String], launch_index: Option<usize>) -> Result<Command, String> {
-    let opt = pick_launch_option(app, launch_index, false)
+    let opt = pick_launch_option(app, install_dir, launch_index, model::THIS_OS)
         .ok_or_else(|| format!("{} has no launch option for this OS", app.name))?;
 
     let target = install_dir.join(normalize(&opt.executable));
@@ -974,8 +979,8 @@ pub fn repair_registry() {
 }
 
 /// Is the game's executable 64-bit? (`None`: no executable / not a program.)
-pub fn exe_is_64bit(app: &OwnedApp, install_dir: &Path) -> Option<bool> {
-    exe_bitness(&executable(app, install_dir)?)
+pub fn exe_is_64bit(app: &OwnedApp, install_dir: &Path, launch_index: Option<usize>) -> Option<bool> {
+    exe_bitness(&executable(app, install_dir, launch_index)?)
 }
 
 pub fn reg_string(sub: &str, value: &str) -> Option<String> {
@@ -1836,13 +1841,13 @@ mod tests {
         g.launch[0].os_list = "windows".into();
         let wine = Runner { id: "wine-devel".into(), name: "Wine Devel".into(), kind: Kind::Wine, wine: "/x/wine".into() };
         let cfg = Config::default();
-        assert!(matches!(compat_mode(&g, &dir, "windows", &cfg, std::slice::from_ref(&wine)), LaunchMode::Compat { runner, .. } if runner == "Wine Devel"));
+        assert!(matches!(compat_mode(&g, &dir, None, "windows", &cfg, std::slice::from_ref(&wine)), LaunchMode::Compat { runner, .. } if runner == "Wine Devel"));
         // No runner on this Mac: it can't start, and says why.
-        assert!(matches!(compat_mode(&g, &dir, "windows", &cfg, &[]), LaunchMode::Unsupported { .. }));
+        assert!(matches!(compat_mode(&g, &dir, None, "windows", &cfg, &[]), LaunchMode::Unsupported { .. }));
         // Anti-cheat: never through a runner.
-        assert!(matches!(compat_mode(&app(vec![8], "game.exe"), &dir, "windows", &cfg, std::slice::from_ref(&wine)), LaunchMode::AntiCheatOnMac { .. }));
+        assert!(matches!(compat_mode(&app(vec![8], "game.exe"), &dir, None, "windows", &cfg, std::slice::from_ref(&wine)), LaunchMode::AntiCheatOnMac { .. }));
         std::fs::create_dir_all(dir.join("EasyAntiCheat")).unwrap();
-        assert!(matches!(compat_mode(&g, &dir, "windows", &cfg, std::slice::from_ref(&wine)), LaunchMode::AntiCheatOnMac { anti_cheat } if anti_cheat == "Easy Anti-Cheat"));
+        assert!(matches!(compat_mode(&g, &dir, None, "windows", &cfg, std::slice::from_ref(&wine)), LaunchMode::AntiCheatOnMac { anti_cheat } if anti_cheat == "Easy Anti-Cheat"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1854,6 +1859,49 @@ mod tests {
             launch: vec![model::LaunchOption { executable: exe.into(), arguments: String::new(), working_dir: String::new(), description: String::new(), os_list: String::new() }],
             ..Default::default()
         }
+    }
+
+    /// Like Horizon Forbidden West: developer builds that aren't shipped come
+    /// before the real program (#262).
+    #[test]
+    fn default_launch_option_skips_programs_that_are_not_installed() {
+        let dir = std::env::temp_dir().join(format!("sir-launch-default-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut g = app(vec![], "dev.exe");
+        g.launch.extend(app(vec![], "game.exe").launch);
+        g.launch.extend(app(vec![], "tool.exe").launch);
+        let exe = |index| executable(&g, &dir, index).unwrap();
+        // Nothing installed: the first one, so the error names a program.
+        assert_eq!(exe(None), dir.join("dev.exe"));
+        fake_pe64(&dir.join("game.exe"));
+        fake_pe64(&dir.join("tool.exe"));
+        assert_eq!(exe(None), dir.join("game.exe"));
+        assert_eq!(command(&g, &dir, "", &[], None).unwrap().get_program(), dir.join("game.exe").as_os_str());
+        // The player's choice wins, even when it isn't there.
+        assert_eq!(exe(Some(2)), dir.join("tool.exe"));
+        assert_eq!(exe(Some(0)), dir.join("dev.exe"));
+        // An option that's gone from the list: the default.
+        assert_eq!(exe(Some(9)), dir.join("game.exe"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mode_and_bitness_follow_the_chosen_launch_option() {
+        let dir = std::env::temp_dir().join(format!("sir-launch-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        fake_pe64(&dir.join("game.exe"));
+        let mut g = app(vec![], "dev.exe");
+        g.launch.extend(app(vec![], "game.exe").launch);
+        let not_found = LaunchMode::NoSteam { reason: "game file not found".into() };
+        assert_eq!(exe_is_64bit(&g, &dir, Some(0)), None);
+        assert_eq!(mode(&g, &dir, Some(0)), not_found);
+        for index in [None, Some(1)] {
+            assert_eq!(exe_is_64bit(&g, &dir, index), Some(true));
+            assert_ne!(mode(&g, &dir, index), not_found);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

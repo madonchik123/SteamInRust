@@ -907,7 +907,7 @@ impl Library {
             // Where the game's Steam features come from (see docs/steam-compatibility.md).
             // Worked out in the background: reading the install folder
             // would hold up the frame (the fact appears a moment later).
-            let mode = owned.and_then(|o| client::launch_mode_peek(o, &g.install_dir));
+            let mode = owned.and_then(|o| client::launch_mode_peek(o, &g.install_dir, self.launch_index(id)));
             if owned.is_some() && mode.is_none() {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
             }
@@ -1019,7 +1019,7 @@ impl Library {
             }
             Some(g) => {
                 // The Windows version of an anti-cheat game on a Mac (or no runner left): say why instead.
-                if let Some(why) = owned.and_then(|o| super::blocked_launch(o, &g.install_dir)) {
+                if let Some(why) = owned.and_then(|o| super::blocked_launch(o, &g.install_dir, self.launch_index(id))) {
                     ui.add_enabled_ui(false, |ui| w::play_button(ui, t, t!("Play"))).response.on_disabled_hover_text(why);
                 } else if w::play_button(ui, t, t!("Play")).clicked() {
                     self.launch_game(ctx, id, g.install_dir.clone());

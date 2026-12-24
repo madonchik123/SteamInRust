@@ -654,7 +654,7 @@ async fn online(
             } else {
                 // Like Steam: bring down newer cloud saves first (games the
                 // official client runs get its own cloud sync instead).
-                let official = st.apps.get(&app_id).is_some_and(|a| matches!(launch::mode(a, &install_dir), crate::LaunchMode::OfficialSteam { .. }));
+                let official = st.apps.get(&app_id).is_some_and(|a| matches!(launch::mode(a, &install_dir, args.launch_index), crate::LaunchMode::OfficialSteam { .. }));
                 match st.cloud_target(app_id, &install_dir).filter(|_| !official) {
                     // Offline: play with the saves on this PC; they go up once online.
                     Some(_) if st.link != Link::Online && !st.running.contains_key(&app_id) => {
@@ -803,7 +803,7 @@ async fn online(
                     }
                     // Like Steam: subscribed Workshop items are downloaded
                     // (or updated) before the game starts, then cloud saves.
-                    let official = st.apps.get(&app_id).is_some_and(|a| matches!(launch::mode(a, &install_dir), crate::LaunchMode::OfficialSteam { .. }));
+                    let official = st.apps.get(&app_id).is_some_and(|a| matches!(launch::mode(a, &install_dir, args.launch_index), crate::LaunchMode::OfficialSteam { .. }));
                     let library = crate::workshop::library_of(&install_dir).filter(|_| !official && st.link == Link::Online && !st.running.contains_key(&app_id));
                     match library {
                         Some(library) => {
@@ -3264,7 +3264,7 @@ impl Online {
             sink(Event::Error(format!("{} is already running", app.name)));
             return Ok(());
         }
-        let mode = launch::mode(app, dir);
+        let mode = launch::mode(app, dir, args.launch_index);
         // Steam Play (the Windows version on a Mac): the first time, make the
         // Wine prefix and run Steam's redistributables in it, then start.
         if matches!(mode, crate::LaunchMode::Compat { .. }) && self.setup_checked.insert(app_id) {
@@ -3360,7 +3360,7 @@ impl Online {
             }
             crate::LaunchMode::SteamInRust => {
                 let token = self.ipc.register(app_id);
-                let is64 = launch::exe_is_64bit(app, dir).unwrap_or(true);
+                let is64 = launch::exe_is_64bit(app, dir, args.launch_index).unwrap_or(true);
                 let dll = launch::steamclient_dll(is64);
                 let account_id = model::account_id(self.me);
                 let swapped = dll.as_deref().ok_or_else(|| "steamclient DLL missing".to_string()).and_then(|d| launch::swap_begin(&token, d, is64, account_id));
