@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.25.0](https://github.com/madonchik123/SteamInRust/compare/v0.24.1...v0.25.0) (2026-12-25)
+
+
+### New
+
+* expand Steam Community features and download management ([#263](https://github.com/madonchik123/SteamInRust/issues/263)) ([906821a](https://github.com/madonchik123/SteamInRust/commit/906821a2e1f3563c76e1d97d4b739af822d5cf69))
+* fix [#266](https://github.com/madonchik123/SteamInRust/issues/266) [#264](https://github.com/madonchik123/SteamInRust/issues/264) [#270](https://github.com/madonchik123/SteamInRust/issues/270) [#239](https://github.com/madonchik123/SteamInRust/issues/239), add [#265](https://github.com/madonchik123/SteamInRust/issues/265) [#268](https://github.com/madonchik123/SteamInRust/issues/268), and Plugin API v2 ([#274](https://github.com/madonchik123/SteamInRust/issues/274)) ([7e356d2](https://github.com/madonchik123/SteamInRust/commit/7e356d24051a5fbc1dcab6ff9151d7aa31480373))
+* library filters, Recent games and Ready to play are kept across restarts ([#273](https://github.com/madonchik123/SteamInRust/issues/273)) ([60bb498](https://github.com/madonchik123/SteamInRust/commit/60bb498bdb410a7186093cf4210b6f2125775242))
+
+
+### Fixes
+
+* games with unshipped launch options start, and the chosen option keeps its Steam features ([#267](https://github.com/madonchik123/SteamInRust/issues/267)) ([443ca24](https://github.com/madonchik123/SteamInRust/commit/443ca24123cf864f3b3416417c44d4a33f783dee)), closes [#262](https://github.com/madonchik123/SteamInRust/issues/262)
+
 ## [0.24.1](https://github.com/madonchik123/SteamInRust/compare/v0.24.0...v0.24.1) (2026-12-22)
 
 
