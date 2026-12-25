@@ -3541,7 +3541,6 @@
 "Entry hidden. The download is still queued." = "已隐藏此项目，下载仍在队列中。"
 "Update hidden. Automatic updates are unchanged." = "已隐藏此更新，自动更新设置未变更。"
 
-"is now online" = "已上线"
 "is playing {game}" = "正在玩 {game}"
 "Friend comes online" = "好友上线"
 "Show a pop-up when a friend comes online (works while minimized)." = "好友上线时显示弹窗（最小化时也可显示）。"

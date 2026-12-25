@@ -3541,7 +3541,6 @@
 "Entry hidden. The download is still queued." = "Élément masqué. Le téléchargement reste dans la file d’attente."
 "Update hidden. Automatic updates are unchanged." = "Mise à jour masquée. Les mises à jour automatiques restent inchangées."
 
-"is now online" = "est en ligne"
 "is playing {game}" = "joue à {game}"
 "Friend comes online" = "Un ami se connecte"
 "Show a pop-up when a friend comes online (works while minimized)." = "Afficher une notification lorsqu'un ami se connecte (fonctionne en mode réduit)."
