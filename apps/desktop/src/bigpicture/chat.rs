@@ -831,7 +831,7 @@ impl Body<'_> {
             if let Some((name, sticker)) = &cell.emote {
                 let rect = shown.shrink(8.0 * s);
                 if *sticker {
-                    egui::Image::new(model::chat::sticker_url(name)).paint_at(&self.ui, rect);
+                    crate::builtin::emoticons::sticker_cell(&self.ui, self.t, rect, name);
                 } else {
                     crate::builtin::emoticons::cell(&self.ui, self.t, rect, name);
                 }

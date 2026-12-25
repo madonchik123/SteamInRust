@@ -88,6 +88,9 @@ pub struct AppFlags {
     /// Pop-ups for new chat messages / Steam notifications.
     pub toast_messages: bool,
     pub toast_notifications: bool,
+    /// Optional Steam-style friend activity pop-ups (lower-right corner, even when minimized).
+    pub toast_friend_online: bool,
+    pub toast_friend_game: bool,
     /// Which version of the logo the tray icon shows.
     pub tray_icon: ui::brand::Logo,
     /// macOS: a Dock icon (off: the menu bar only).
@@ -940,6 +943,8 @@ fn notifications(ui: &mut Ui, t: &Theme, flags: &SharedFlags) {
     group(ui, t, t!("Notifications"), |ui| {
         switch_row(ui, t, t!("New chat messages"), t!("Show a pop-up when a friend messages you."), &mut f.toast_messages);
         switch_row(ui, t, t!("Steam notifications"), t!("Show a pop-up for gifts, items, friend requests, sales and more."), &mut f.toast_notifications);
+        switch_row(ui, t, t!("Friend comes online"), t!("Show a pop-up when a friend comes online (works while minimized)."), &mut f.toast_friend_online);
+        switch_row(ui, t, t!("Friend starts playing a game"), t!("Show a pop-up with their avatar and game title when a friend launches a game."), &mut f.toast_friend_game);
     });
     *flags.lock().unwrap() = f;
 }

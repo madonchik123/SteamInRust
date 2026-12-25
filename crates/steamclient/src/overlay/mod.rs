@@ -126,6 +126,26 @@ fn watch_crashes() {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn AddVectoredExceptionHandler(first: u32, handler: Option<unsafe extern "system" fn(*mut std::ffi::c_void) -> i32>) -> *mut std::ffi::c_void;
+        fn GetModuleHandleExW(flags: u32, name: *const u16, module: *mut *mut std::ffi::c_void) -> i32;
+        fn GetModuleFileNameW(module: *mut std::ffi::c_void, buf: *mut u16, size: u32) -> u32;
+    }
+    fn module_label(addr: usize) -> String {
+        if addr == 0 {
+            return String::new();
+        }
+        let mut h = std::ptr::null_mut();
+        // GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS (4) | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT (2)
+        if unsafe { GetModuleHandleExW(6, addr as *const u16, &mut h) } == 0 || h.is_null() {
+            return String::new();
+        }
+        let mut buf = [0u16; 260];
+        let len = unsafe { GetModuleFileNameW(h, buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        if len == 0 {
+            return String::new();
+        }
+        let path = String::from_utf16_lossy(&buf[..len]);
+        let name = path.rsplit(['\\', '/']).next().unwrap_or(&path);
+        format!(" [{name}+{:#x}]", addr.saturating_sub(h as usize))
     }
     unsafe extern "system" fn handler(info: *mut std::ffi::c_void) -> i32 {
         if !info.is_null() {
@@ -135,6 +155,8 @@ fn watch_crashes() {
                 let code = r.ExceptionCode.0 as u32;
                 let flow = matches!(code, 0xE06D7363 | 0xE0434352 | 0x40010006 | 0x4001000A | 0x406D1388 | 0x0000_06BA | 0x80000003 | 0x80000004 | 0x80000026);
                 if !flow && code & 0x8000_0000 != 0 {
+                    let addr = r.ExceptionAddress as usize;
+                    let mod_info = module_label(addr);
                     if r.NumberParameters >= 2 {
                         let kind = match r.ExceptionInformation[0] {
                             0 => "read",
@@ -143,12 +165,11 @@ fn watch_crashes() {
                             _ => "access",
                         };
                         crate::log!(
-                            "overlay: exception {code:#010x} at {:#018x} ({kind} {:#018x})",
-                            r.ExceptionAddress as usize,
+                            "overlay: exception {code:#010x} at {addr:#018x}{mod_info} ({kind} {:#018x})",
                             r.ExceptionInformation[1]
                         );
                     } else {
-                        crate::log!("overlay: exception {code:#010x} at {:#018x} (params {})", r.ExceptionAddress as usize, r.NumberParameters);
+                        crate::log!("overlay: exception {code:#010x} at {addr:#018x}{mod_info} (params {})", r.NumberParameters);
                     }
                 }
             }

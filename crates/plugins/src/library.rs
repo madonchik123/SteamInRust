@@ -107,6 +107,54 @@ pub(crate) fn register(e: &mut Engine, host: &Arc<Mutex<Host>>) {
         played.sort_by_key(|g| std::cmp::Reverse(g.last_played));
         Ok(played.into_iter().take(count.clamp(1, 100) as usize).map(game_map).collect())
     });
+
+    // SAM-style playing without installing: report one or more games as running on Steam.
+    let h = host.clone();
+    e.register_fn("idle_game", move |app_id: i64| -> Result<(), Box<EvalAltResult>> {
+        let mut h = h.lock().unwrap();
+        h.need(Permission::GamesIdle)?;
+        if app_id <= 0 {
+            return Err("invalid app_id".into());
+        }
+        h.push(super::Request::IdleStart { app_ids: vec![app_id as u32], pause_on_launch: false })
+    });
+
+    let h = host.clone();
+    e.register_fn("idle_games", move |app_ids: Array| -> Result<(), Box<EvalAltResult>> {
+        let mut h = h.lock().unwrap();
+        h.need(Permission::GamesIdle)?;
+        let mut ids = Vec::new();
+        for v in app_ids {
+            let Some(n) = v.try_cast::<i64>() else { continue };
+            if n > 0 && ids.len() < 32 {
+                let id = n as u32;
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        if ids.is_empty() {
+            h.push(super::Request::IdleStop)
+        } else {
+            h.push(super::Request::IdleStart { app_ids: ids, pause_on_launch: false })
+        }
+    });
+
+    let h = host.clone();
+    e.register_fn("idle_stop", move || -> Result<(), Box<EvalAltResult>> {
+        let mut h = h.lock().unwrap();
+        h.need(Permission::GamesIdle)?;
+        h.push(super::Request::IdleStop)
+    });
+
+    let h = host.clone();
+    e.register_fn("idling_games", move || -> Result<Array, Box<EvalAltResult>> {
+        let h = h.lock().unwrap();
+        if !h.granted.contains(&Permission::GamesIdle) && !h.granted.contains(&Permission::LibraryRead) {
+            return Err("permission denied: this plugin didn't request 'games.idle' or 'library.read'".into());
+        }
+        Ok(h.snapshot.idling.iter().map(|id| Dynamic::from(*id as i64)).collect())
+    });
 }
 
 #[cfg(test)]
@@ -178,7 +226,24 @@ mod tests {
 
     #[test]
     fn api_version_is_there_without_permissions() {
-        let p = run("fn on_load() { if api_version() != 1 { throw \"wrong version\"; } }", &[]);
+        let p = run("fn on_load() { if api_version() != 2 { throw \"wrong version\"; } }", &[]);
         assert!(p.error.is_none(), "{:?}", p.error);
+    }
+
+    #[test]
+    fn idle_functions_require_permission_and_queue_requests() {
+        let denied = run("fn on_load() { idle_game(440); }", &[Permission::LibraryRead]);
+        assert!(denied.error.as_deref().is_some_and(|e| e.contains("games.idle")), "{:?}", denied.error);
+
+        let p = run(
+            "fn on_load() { idle_game(440); idle_games([620, 730, 620]); idle_stop(); }",
+            &[Permission::GamesIdle],
+        );
+        assert!(p.error.is_none(), "{:?}", p.error);
+        let reqs = p.drain();
+        assert_eq!(reqs.len(), 3);
+        assert!(matches!(&reqs[0], Request::IdleStart { app_ids, pause_on_launch: false } if app_ids == &[440]));
+        assert!(matches!(&reqs[1], Request::IdleStart { app_ids, pause_on_launch: false } if app_ids == &[620, 730]));
+        assert!(matches!(&reqs[2], Request::IdleStop));
     }
 }

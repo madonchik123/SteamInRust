@@ -54,6 +54,7 @@ its permissions away.
 | `friends.read` | See your friends and what they're playing |
 | `library.read` | See your games and playtime |
 | `achievements.read` | See your achievements |
+| `achievements.write` | Unlock, remove, and reset your achievements and stats |
 | `chat.read` | Read incoming chat messages |
 | `chat.write` | Send chat messages as you |
 | `status.write` | Change your online status |
@@ -61,6 +62,7 @@ its permissions away.
 | `storage` | Save its own settings |
 | `network` | Connect to the websites it lists |
 | `games.launch` | Start your installed games |
+| `games.idle` | Report games as playing without having them installed |
 | `downloads.read` | See your downloads |
 | `downloads.write` | Pause, resume, cancel and reorder your downloads |
 | `store.read` | See your wishlist, and Steam store pages and prices |
@@ -69,16 +71,17 @@ its permissions away.
 | `trades.read` | See your trade offers |
 | `trades.write` | Decline or cancel trade offers, and suggest trades for you to review |
 
-`chat.read`, `chat.write`, `status.write`, `network`, `downloads.write` and
-`trades.write` are shown with a warning when you enable the plugin.
+`chat.read`, `chat.write`, `status.write`, `network`, `downloads.write`,
+`trades.write`, `achievements.write` and `games.idle` are shown with a warning
+when you enable the plugin.
 
 ## Checking the API version
 
-`api_version()` (no permission) returns `1`. When functions are added later,
+`api_version()` (no permission) returns `2`. When functions are added later,
 the number goes up, so a plugin can check before using something new:
 
 ```rhai
-if api_version() >= 2 { /* something added in version 2 */ }
+if api_version() >= 2 { /* idle/achievement write functions */ }
 ```
 
 ## Functions
@@ -93,7 +96,7 @@ Call them again later (from `page()`, `on_tick()` or the matching event).
 | `log(text)` | none | Writes to the plugin's log (Settings → Plugins → Show log) |
 | `log_warn(text)`, `log_error(text)` | none | The same, shown in yellow or red |
 | `now()` | none | Unix seconds |
-| `api_version()` | none | The API version (1) |
+| `api_version()` | none | The API version (2) |
 | `view_mode()` | none | Where the page is being shown: `"window"` or `"bigpicture"` |
 | `plugin_info()` | none | `#{id, name, version, author, permissions, hosts}` from your manifest |
 | `language()` | none | The app's language code ("en", "ru"...) |
@@ -155,6 +158,10 @@ SteamIDs are strings, because they don't fit Rhai's numbers safely.
 | `installed_games()` | `library.read` | Game maps of installed games |
 | `recent_games(count)` | `library.read` | Up to `count` (1 to 100) game maps, last played first |
 | `launch(app_id)` | `games.launch` | Starts an installed game |
+| `idle_game(app_id)` | `games.idle` | Reports a game as playing without having it installed |
+| `idle_games(app_ids)` | `games.idle` | Reports up to 32 games as playing without installing them (empty stops) |
+| `idle_stop()` | `games.idle` | Stops reporting idled games |
+| `idling_games()` | `games.idle` or `library.read` | Array of app ids currently being reported as playing |
 
 A game map has:
 
@@ -180,6 +187,10 @@ publisher and release date come from the store: see `app_details`.
 | `achievement_progress(app_id)` | `achievements.read` | `#{unlocked, total, percent}`, or `()` while loading |
 | `achievements(app_id)` | `achievements.read` | The game's achievements, or `()` while loading. Empty if the game has none |
 | `achievement_info(app_id, name)` | `achievements.read` | One achievement by its name, or `()` |
+| `unlock_achievement(app_id, name)` | `achievements.write` | Unlocks an achievement (by API name or display name) |
+| `lock_achievement(app_id, name)` | `achievements.write` | Removes/locks an achievement (alias: `remove_achievement`) |
+| `remove_achievement(app_id, name)` | `achievements.write` | Alias for `lock_achievement` |
+| `reset_stats(app_id, achievements_too)` | `achievements.write` | Resets a game's stats (and achievements when `true`) |
 
 An achievement is a map: `name`, `description`, `icon`, `icon_gray` (picture
 URLs), `hidden`, `unlocked`, `unlock_time` (Unix seconds, 0 if locked) and

@@ -2098,9 +2098,9 @@ pub mod chat {
             if !starts_word {
                 continue;
             }
-            return Some(match v.strip_prefix('"') {
-                Some(q) => q.split('"').next().unwrap_or("").to_string(),
-                None => v.split(char::is_whitespace).next().unwrap_or("").to_string(),
+            return Some(match v.strip_prefix('"').map(|q| ('"', q)).or_else(|| v.strip_prefix('\'').map(|q| ('\'', q))) {
+                Some((quote, q)) => q.split(quote).next().unwrap_or("").to_string(),
+                None => v.split(char::is_whitespace).next().unwrap_or("").trim_end_matches('/').to_string(),
             });
         }
         None
@@ -2458,6 +2458,13 @@ pub mod chat {
         (!name.is_empty() && name.len() <= 128 && name.bytes().all(emote_char)).then_some(name)
     }
 
+    /// A safe Steam Economy sticker name (rejects traversal and URL syntax).
+    pub fn sticker_name(raw: &str) -> Option<&str> {
+        let name = raw.trim();
+        let ok_char = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.');
+        (!name.is_empty() && name.len() <= 128 && !name.contains("..") && name.bytes().all(ok_char)).then_some(name)
+    }
+
     fn merge(parts: Vec<Part>) -> Vec<Part> {
         let mut out: Vec<Part> = Vec::with_capacity(parts.len());
         for p in parts {
@@ -2500,6 +2507,12 @@ pub mod chat {
     }
     pub fn sticker_url(name: &str) -> String {
         format!("{ECONOMY}/sticker/{name}")
+    }
+    /// Steam's name-based sticker assets across Akamai and Fastly CDNs.
+    pub fn sticker_urls(name: &str) -> impl Iterator<Item = String> + '_ {
+        sticker_name(name).into_iter().flat_map(|name| {
+            [ECONOMY, "https://community.fastly.steamstatic.com/economy"].into_iter().map(move |base| format!("{base}/sticker/{name}"))
+        })
     }
     pub fn effect_url(name: &str) -> String {
         format!("{ECONOMY}/roomeffect/{name}")

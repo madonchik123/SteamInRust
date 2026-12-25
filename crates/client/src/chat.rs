@@ -195,13 +195,116 @@ fn find_str(v: &serde_json::Value, key: &str) -> Option<String> {
     }
 }
 
+/// A short, single-line summary of an HTTP response body suitable for logs
+/// and error messages, with secret-looking key/value pairs redacted.
+fn safe_preview(body: &str) -> String {
+    let mut flat = String::with_capacity(body.len().min(200));
+    let mut prev_space = false;
+    for c in body.trim().chars() {
+        let ch = if c.is_control() || c.is_whitespace() { ' ' } else { c };
+        if ch == ' ' {
+            if !prev_space {
+                flat.push(' ');
+            }
+            prev_space = true;
+        } else {
+            flat.push(ch);
+            prev_space = false;
+        }
+        if flat.len() >= 180 {
+            break;
+        }
+    }
+    if flat.is_empty() {
+        return "empty body".into();
+    }
+    let lower = flat.to_ascii_lowercase();
+    for key in ["sessionid", "steamloginsecure", "access_token", "refresh_token", "hmac", "cookie", "set-cookie", "token"] {
+        if lower.contains(key) {
+            return format!("<redacted response containing {key}, {} bytes>", body.len());
+        }
+    }
+    if body.chars().count() > 160 {
+        let mut s: String = flat.chars().take(160).collect();
+        s.push('…');
+        s
+    } else {
+        flat
+    }
+}
+
+fn decode_json_response(step: &str, status: reqwest::StatusCode, content_type: Option<&str>, body: &str) -> Result<serde_json::Value, String> {
+    let ct = content_type.unwrap_or("unknown");
+    let preview = safe_preview(body);
+    if !status.is_success() {
+        tracing::warn!("{step}: HTTP {status} (content-type={ct}, len={}, body={preview})", body.len());
+        return Err(format!("{step}: HTTP {status} ({preview})"));
+    }
+    serde_json::from_str::<serde_json::Value>(body).map_err(|e| {
+        tracing::warn!("{step}: invalid JSON (status={status}, content-type={ct}, len={}, body={preview}): {e}", body.len());
+        format!("{step}: unexpected response (HTTP {status}, {ct}, {} bytes, {preview})", body.len())
+    })
+}
+
+async fn send_json_form(web: &Web, url: String, form: &[(&'static str, String)], step: &str) -> Result<serde_json::Value, String> {
+    let resp = web
+        .http
+        .post(url)
+        .header("Referer", format!("{COMMUNITY}/chat/"))
+        .form(form)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = resp.status();
+    let content_type = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(String::from);
+    let body = resp.text().await.map_err(|e| format!("{step}: {e}"))?;
+    decode_json_response(step, status, content_type.as_deref(), &body)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn commit_form(
+    session_id: &str,
+    file_name: &str,
+    file_size: &str,
+    sha: &str,
+    width: &str,
+    height: &str,
+    file_type: &str,
+    ugcid: &str,
+    timestamp: &str,
+    hmac: &str,
+    to: ChatTarget,
+) -> Vec<(&'static str, String)> {
+    let mut form = vec![
+        ("sessionid", session_id.to_string()),
+        ("l", "english".to_string()),
+        ("file_size", file_size.to_string()),
+        ("file_name", file_name.to_string()),
+        ("file_sha", sha.to_string()),
+        ("file_image_width", width.to_string()),
+        ("file_image_height", height.to_string()),
+        ("file_type", file_type.to_string()),
+        ("success", "1".to_string()),
+        ("ugcid", ugcid.to_string()),
+        ("timestamp", timestamp.to_string()),
+        ("spoiler", "0".to_string()),
+    ];
+    if !hmac.is_empty() {
+        form.push(("hmac", hmac.to_string()));
+    }
+    match to {
+        ChatTarget::Friend(f) => form.push(("friend_steamid", f.to_string())),
+        ChatTarget::Group { group, room } => {
+            form.push(("chat_group_id", group.to_string()));
+            form.push(("chat_id", room.to_string()));
+        }
+    }
+    form
+}
+
 /// Upload a picture for a chat the way Steam's chat does (ask for an
 /// upload slot, put the file there, confirm it), and answer its address
 /// and size, for the `[img]` message.
-///
-/// Not tried against Steam yet (testing it sends a real picture): if Steam
-/// changed a field, this fails with Steam's answer rather than sending
-/// anything half-done.
 pub async fn upload_image(web: &Web, to: ChatTarget, bytes: Vec<u8>, file_name: &str) -> Result<(String, u32, u32), String> {
     use sha1::Digest;
     let mime = mime(&bytes).ok_or("That file isn't a picture Steam's chat takes (PNG, JPEG, GIF or WebP)")?;
@@ -209,32 +312,24 @@ pub async fn upload_image(web: &Web, to: ChatTarget, bytes: Vec<u8>, file_name: 
     let sha: String = sha1::Sha1::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
     let size = bytes.len().to_string();
     let (w_s, h_s) = (w.to_string(), h.to_string());
-    let begin: serde_json::Value = web
-        .http
-        .post(format!("{COMMUNITY}/chat/beginfileupload/?l=english"))
-        .form(&[
-            ("sessionid", web.session_id.as_str()),
-            ("l", "english"),
-            ("file_size", &size),
-            ("file_name", file_name),
-            ("file_sha", &sha),
-            ("file_image_width", &w_s),
-            ("file_image_height", &h_s),
-            ("file_type", mime),
-        ])
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| format!("Steam's upload answer: {e}"))?;
+    let begin_form = [
+        ("sessionid", web.session_id.clone()),
+        ("l", "english".to_string()),
+        ("file_size", size.clone()),
+        ("file_name", file_name.to_string()),
+        ("file_sha", sha.clone()),
+        ("file_image_width", w_s.clone()),
+        ("file_image_height", h_s.clone()),
+        ("file_type", mime.to_string()),
+    ];
+    let begin = send_json_form(web, format!("{COMMUNITY}/chat/beginfileupload/?l=english"), &begin_form, "Steam's upload answer").await?;
     let r = begin.get("result").ok_or_else(|| format!("Steam didn't open an upload: {begin}"))?;
     let get = |k: &str| r.get(k).map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string())).filter(|s| !s.is_empty() && s != "null");
     let (Some(ugcid), Some(timestamp), Some(host), Some(path)) = (get("ugcid"), get("timestamp"), get("url_host"), get("url_path")) else {
         return Err(format!("Steam's upload answer is missing parts: {r}"));
     };
-    // Steam stopped sending `hmac` (its answer is the slot alone); the
-    // commit goes without it then, like Steam's web chat.
+    // Steam stopped sending `hmac` (its answer is the slot alone); omit it
+    // from the commit request when absent, like Steam's web chat.
     let hmac = get("hmac").unwrap_or_default();
     // `use_https` comes as 1 / 0 (or true / false).
     let https = r.get("use_https").map(|v| v.as_bool().unwrap_or_else(|| v.as_i64() != Some(0))).unwrap_or(true);
@@ -249,34 +344,8 @@ pub async fn upload_image(web: &Web, to: ChatTarget, bytes: Vec<u8>, file_name: 
     if !status.is_success() {
         return Err(format!("The picture didn't upload ({status})"));
     }
-    let (friend, group, room) = match to {
-        ChatTarget::Friend(f) => (f.to_string(), String::new(), String::new()),
-        ChatTarget::Group { group, room } => (String::new(), group.to_string(), room.to_string()),
-    };
-    let commit: serde_json::Value = web
-        .http
-        .post(format!("{COMMUNITY}/chat/commitfileupload/"))
-        .form(&[
-            ("sessionid", web.session_id.as_str()),
-            ("l", "english"),
-            ("file_name", file_name),
-            ("file_sha", &sha),
-            ("success", "1"),
-            ("ugcid", &ugcid),
-            ("file_type", mime),
-            ("time", &timestamp),
-            ("hmac", &hmac),
-            ("friend_steamid", &friend),
-            ("chat_group_id", &group),
-            ("chat_id", &room),
-            ("spoiler", "0"),
-        ])
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| format!("Steam's answer to the upload: {e}"))?;
+    let form = commit_form(&web.session_id, file_name, &size, &sha, &w_s, &h_s, mime, &ugcid, &timestamp, &hmac, to);
+    let commit = send_json_form(web, format!("{COMMUNITY}/chat/commitfileupload/"), &form, "Steam's answer to the upload").await?;
     if commit.get("success").and_then(|v| v.as_i64()).is_some_and(|s| s != 1) {
         return Err(format!("Steam didn't take the picture: {commit}"));
     }
@@ -344,5 +413,51 @@ mod tests {
     fn finds_nested_urls() {
         let v: serde_json::Value = serde_json::from_str(r#"{"success":1,"result":{"details":{"url":"https://images.example/u/1/"}}}"#).unwrap();
         assert_eq!(find_str(&v, "url").as_deref(), Some("https://images.example/u/1/"));
+    }
+
+    #[test]
+    fn commit_form_uses_timestamp_and_omits_empty_hmac() {
+        let f = commit_form("sess", "pic.png", "123", "abc", "10", "20", "image/png", "99", "1700", "", ChatTarget::Friend(42));
+        let get = |k: &str| f.iter().find(|(fk, _)| *fk == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("timestamp"), Some("1700"));
+        assert_eq!(get("time"), None);
+        assert_eq!(get("hmac"), None);
+        assert_eq!(get("file_size"), Some("123"));
+        assert_eq!(get("file_image_width"), Some("10"));
+        assert_eq!(get("file_image_height"), Some("20"));
+        assert_eq!(get("friend_steamid"), Some("42"));
+        assert_eq!(get("chat_group_id"), None);
+
+        let g = commit_form("sess", "pic.png", "123", "abc", "10", "20", "image/png", "99", "1700", "sig", ChatTarget::Group { group: 7, room: 8 });
+        let get_g = |k: &str| g.iter().find(|(fk, _)| *fk == k).map(|(_, v)| v.as_str());
+        assert_eq!(get_g("hmac"), Some("sig"));
+        assert_eq!(get_g("chat_group_id"), Some("7"));
+        assert_eq!(get_g("chat_id"), Some("8"));
+        assert_eq!(get_g("friend_steamid"), None);
+    }
+
+    #[test]
+    fn decode_json_response_reports_non_json_and_http_error_safely() {
+        let err = decode_json_response("upload", reqwest::StatusCode::OK, Some("text/html"), "<html>oops</html>").unwrap_err();
+        assert!(err.contains("HTTP 200 OK"));
+        assert!(err.contains("text/html"));
+        assert!(err.contains("<html>oops</html>"));
+
+        let err_http = decode_json_response("upload", reqwest::StatusCode::FORBIDDEN, Some("text/plain"), "denied").unwrap_err();
+        assert!(err_http.contains("403"));
+        assert!(err_http.contains("denied"));
+
+        let ok = decode_json_response("upload", reqwest::StatusCode::OK, Some("application/json"), r#"{"success":1}"#).unwrap();
+        assert_eq!(ok["success"].as_i64(), Some(1));
+    }
+
+    #[test]
+    fn safe_preview_redacts_secrets_and_truncates() {
+        let r = safe_preview("error sessionid=secret123456");
+        assert!(!r.contains("secret123456"));
+        assert!(r.contains("redacted"));
+        assert_eq!(safe_preview("   \n\t "), "empty body");
+        let long = "x".repeat(300);
+        assert!(safe_preview(&long).chars().count() <= 161);
     }
 }

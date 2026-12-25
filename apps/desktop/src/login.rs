@@ -25,6 +25,8 @@ pub struct LoginForm {
     qr_cache: Option<(String, Vec<bool>, usize)>,
     /// Saved account being signed in (for the splash).
     pub signing_in: Option<String>,
+    /// Target saved account to switch into immediately after logging out.
+    pub pending_switch: Option<String>,
     /// A saved login couldn't reach Steam ("Connection error").
     pub connection_error: Option<crate::offline_ui::ConnectionError>,
 }

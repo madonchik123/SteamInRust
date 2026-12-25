@@ -19,6 +19,98 @@ use std::sync::{LazyLock, Mutex};
 
 pub type Fp = *const c_void;
 
+/// ISteamRemoteStorage004 (SDK ~1.13–1.17, Batman: Arkham Asylum #239).
+/// Older than 005/012: no `FileWriteStream*` methods before `FileExists`,
+/// `UGCDownload` takes 1 arg (8 bytes), and `UGCRead` takes 3 args (16 bytes).
+const REMOTE_STORAGE004: &[(&str, u16)] = &[
+    ("FileWrite", 12), ("FileRead", 12), ("FileForget", 4), ("FileDelete", 4),
+    ("FileShare", 4), ("SetSyncPlatforms", 8), ("FileExists", 4), ("FilePersisted", 4),
+    ("GetFileSize", 4), ("GetFileTimestamp", 4), ("GetSyncPlatforms", 4), ("GetFileCount", 0),
+    ("GetFileNameAndSize", 8), ("GetQuota", 8), ("IsCloudEnabledForAccount", 0),
+    ("IsCloudEnabledForApp", 0), ("SetCloudEnabledForApp", 4), ("UGCDownload", 8),
+    ("GetUGCDetails", 24), ("UGCRead", 16), ("GetCachedUGCCount", 0), ("GetCachedUGCHandle", 4),
+];
+const REMOTE_STORAGE004_NAMES: &[&str] = &[
+    "FileWrite", "FileRead", "FileForget", "FileDelete", "FileShare", "SetSyncPlatforms",
+    "FileExists", "FilePersisted", "GetFileSize", "GetFileTimestamp", "GetSyncPlatforms",
+    "GetFileCount", "GetFileNameAndSize", "GetQuota", "IsCloudEnabledForAccount",
+    "IsCloudEnabledForApp", "SetCloudEnabledForApp", "UGCDownload", "GetUGCDetails",
+    "UGCRead", "GetCachedUGCCount", "GetCachedUGCHandle",
+];
+
+/// ISteamHTTP001 (SDK ~1.13–1.17, #239). Older than 002: no
+/// `SendHTTPRequestAndStreamResponse` slot between `SendHTTPRequest` and
+/// `DeferHTTPRequest`, shifting slots 6..14 by 1.
+const HTTP001: &[(&str, u16)] = &[
+    ("CreateHTTPRequest", 8), ("SetHTTPRequestContextValue", 12),
+    ("SetHTTPRequestNetworkActivityTimeout", 8), ("SetHTTPRequestHeaderValue", 12),
+    ("SetHTTPRequestGetOrPostParameter", 12), ("SendHTTPRequest", 8),
+    ("DeferHTTPRequest", 4), ("PrioritizeHTTPRequest", 4),
+    ("GetHTTPResponseHeaderSize", 12), ("GetHTTPResponseHeaderValue", 16),
+    ("GetHTTPResponseBodySize", 8), ("GetHTTPResponseBodyData", 12),
+    ("ReleaseHTTPRequest", 4), ("GetHTTPDownloadProgressPct", 8),
+    ("SetHTTPRequestRawPostBody", 16),
+];
+const HTTP001_NAMES: &[&str] = &[
+    "CreateHTTPRequest", "SetHTTPRequestContextValue", "SetHTTPRequestNetworkActivityTimeout",
+    "SetHTTPRequestHeaderValue", "SetHTTPRequestGetOrPostParameter", "SendHTTPRequest",
+    "DeferHTTPRequest", "PrioritizeHTTPRequest", "GetHTTPResponseHeaderSize",
+    "GetHTTPResponseHeaderValue", "GetHTTPResponseBodySize", "GetHTTPResponseBodyData",
+    "ReleaseHTTPRequest", "GetHTTPDownloadProgressPct", "SetHTTPRequestRawPostBody",
+];
+
+/// ISteamScreenshots001 (SDK ~1.13–1.17, #239).
+const SCREENSHOTS001: &[(&str, u16)] = &[
+    ("WriteScreenshot", 16), ("AddScreenshotToLibrary", 16), ("TriggerScreenshot", 0),
+    ("HookScreenshots", 4), ("SetLocation", 8), ("TagUser", 12),
+];
+const SCREENSHOTS001_NAMES: &[&str] = &[
+    "WriteScreenshot", "AddScreenshotToLibrary", "TriggerScreenshot",
+    "HookScreenshots", "SetLocation", "TagUser",
+];
+
+/// ISteamFriends009 (SDK ~1.13–1.17, #239). Older than 015: no
+/// `GetFriendSteamLevel`, `GetPlayerNickname`, or `GetFriendsGroup*` slots
+/// before `HasFriend`, and `ActivateGameOverlayToStore` takes only `AppId_t`.
+const FRIENDS009: &[(&str, u16)] = &[
+    ("GetPersonaName", 0), ("SetPersonaName", 4), ("GetPersonaState", 0),
+    ("GetFriendCount", 4), ("GetFriendByIndex", 12), ("GetFriendRelationship", 8),
+    ("GetFriendPersonaState", 8), ("GetFriendPersonaName", 8),
+    ("GetFriendGamePlayed", 12), ("GetFriendPersonaNameHistory", 12),
+    ("HasFriend", 12), ("GetClanCount", 0), ("GetClanByIndex", 8),
+    ("GetClanName", 8), ("GetClanTag", 8), ("GetFriendCountFromSource", 8),
+    ("GetFriendFromSourceByIndex", 16), ("IsUserInSource", 16),
+    ("SetInGameVoiceSpeaking", 12), ("ActivateGameOverlay", 4),
+    ("ActivateGameOverlayToUser", 12), ("ActivateGameOverlayToWebPage", 4),
+    ("ActivateGameOverlayToStore", 4), ("SetPlayedWith", 8),
+    ("ActivateGameOverlayInviteDialog", 8), ("GetSmallFriendAvatar", 8),
+    ("GetMediumFriendAvatar", 8), ("GetLargeFriendAvatar", 8),
+    ("RequestUserInformation", 12), ("RequestClanOfficerList", 8),
+    ("GetClanOwner", 12), ("GetClanOfficerCount", 8),
+    ("GetClanOfficerByIndex", 16), ("GetUserRestrictions", 0),
+    ("SetRichPresence", 8), ("ClearRichPresence", 0),
+    ("GetFriendRichPresence", 12), ("GetFriendRichPresenceKeyCount", 8),
+    ("GetFriendRichPresenceKeyByIndex", 12), ("InviteUserToGame", 12),
+    ("GetCoplayFriendCount", 0), ("GetCoplayFriend", 8),
+    ("GetFriendCoplayTime", 8), ("GetFriendCoplayGame", 8),
+];
+const FRIENDS009_NAMES: &[&str] = &[
+    "GetPersonaName", "SetPersonaName", "GetPersonaState", "GetFriendCount",
+    "GetFriendByIndex", "GetFriendRelationship", "GetFriendPersonaState",
+    "GetFriendPersonaName", "GetFriendGamePlayed", "GetFriendPersonaNameHistory",
+    "HasFriend", "GetClanCount", "GetClanByIndex", "GetClanName", "GetClanTag",
+    "GetFriendCountFromSource", "GetFriendFromSourceByIndex", "IsUserInSource",
+    "SetInGameVoiceSpeaking", "ActivateGameOverlay", "ActivateGameOverlayToUser",
+    "ActivateGameOverlayToWebPage", "ActivateGameOverlayToStore", "SetPlayedWith",
+    "ActivateGameOverlayInviteDialog", "GetSmallFriendAvatar", "GetMediumFriendAvatar",
+    "GetLargeFriendAvatar", "RequestUserInformation", "RequestClanOfficerList",
+    "GetClanOwner", "GetClanOfficerCount", "GetClanOfficerByIndex",
+    "GetUserRestrictions", "SetRichPresence", "ClearRichPresence",
+    "GetFriendRichPresence", "GetFriendRichPresenceKeyCount",
+    "GetFriendRichPresenceKeyByIndex", "InviteUserToGame", "GetCoplayFriendCount",
+    "GetCoplayFriend", "GetFriendCoplayTime", "GetFriendCoplayGame",
+];
+
 /// ISteamClient011 (SDK ~1.13–1.17, used by games like Batman: Arkham Asylum
 /// GOTY, #239). Older than 012, so it still has `GetISteamMasterServerUpdater`
 /// at slot 11, shifting every subsequent method by +1 compared to `CLIENT017`.
@@ -57,6 +149,18 @@ pub fn layout(version: &str) -> Option<(&'static str, &'static [&'static str])> 
     if prefix == "SteamClient" && num <= 17 {
         return Some(("ISteamClient", CLIENT017));
     }
+    if version == "STEAMREMOTESTORAGE_INTERFACE_VERSION004" {
+        return Some(("ISteamRemoteStorage", REMOTE_STORAGE004_NAMES));
+    }
+    if version == "STEAMHTTP_INTERFACE_VERSION001" {
+        return Some(("ISteamHTTP", HTTP001_NAMES));
+    }
+    if version == "STEAMSCREENSHOTS_INTERFACE_VERSION001" {
+        return Some(("ISteamScreenshots", SCREENSHOTS001_NAMES));
+    }
+    if version == "SteamFriends009" {
+        return Some(("ISteamFriends", FRIENDS009_NAMES));
+    }
     // Legacy unversioned (or _001/_002) Steam Controller interface used by
     // older games such as Super Meat Boy (#232).
     if prefix == "STEAMCONTROLLER_INTERFACE_VERSION" || prefix == "STEAMCONTROLLER_INTERFACE_VERSION_" {
@@ -81,6 +185,13 @@ pub fn layout32(version: &str) -> Option<(&'static str, Vec<(&'static str, u16)>
     use crate::tables32::LAYOUTS32;
     if let Some(&(_, kind, methods)) = LAYOUTS32.iter().find(|(v, _, _)| *v == version) {
         return Some((kind, methods.to_vec()));
+    }
+    match version {
+        "STEAMREMOTESTORAGE_INTERFACE_VERSION004" => return Some(("ISteamRemoteStorage", REMOTE_STORAGE004.to_vec())),
+        "STEAMHTTP_INTERFACE_VERSION001" => return Some(("ISteamHTTP", HTTP001.to_vec())),
+        "STEAMSCREENSHOTS_INTERFACE_VERSION001" => return Some(("ISteamScreenshots", SCREENSHOTS001.to_vec())),
+        "SteamFriends009" => return Some(("ISteamFriends", FRIENDS009.to_vec())),
+        _ => {}
     }
     let (kind, names) = layout(version)?;
     let sizes: HashMap<&str, u16> = LAYOUTS32.iter().filter(|(_, k, _)| *k == kind).flat_map(|(_, _, m)| m.iter().copied()).collect();
@@ -413,6 +524,29 @@ mod tests {
         assert_eq!(m11[19], ("GetISteamScreenshots", 12));
         assert_eq!(m11[20], ("RunFrame", 0));
         assert!(m11.iter().all(|(_, b)| *b != UNKNOWN));
+        // Legacy SDK 1.13–1.17 interfaces used by Batman: Arkham Asylum (#239).
+        let (rk, rm) = layout32("STEAMREMOTESTORAGE_INTERFACE_VERSION004").unwrap();
+        assert_eq!(rk, "ISteamRemoteStorage");
+        assert_eq!(rm[6], ("FileExists", 4));
+        assert_eq!(rm[7], ("FilePersisted", 4));
+        assert_eq!(rm[11], ("GetFileCount", 0));
+        assert_eq!(rm[17], ("UGCDownload", 8));
+        assert_eq!(rm[19], ("UGCRead", 16));
+        assert!(rm.iter().all(|(_, b)| *b != UNKNOWN));
+        let (hk, hm) = layout32("STEAMHTTP_INTERFACE_VERSION001").unwrap();
+        assert_eq!(hk, "ISteamHTTP");
+        assert_eq!(hm[6], ("DeferHTTPRequest", 4));
+        assert!(hm.iter().all(|(_, b)| *b != UNKNOWN));
+        let (fk, fm) = layout32("SteamFriends009").unwrap();
+        assert_eq!(fk, "ISteamFriends");
+        assert_eq!(fm[10], ("HasFriend", 12));
+        assert_eq!(fm[11], ("GetClanCount", 0));
+        assert_eq!(fm[22], ("ActivateGameOverlayToStore", 4));
+        assert!(fm.iter().all(|(_, b)| *b != UNKNOWN));
+        let (sk, sm) = layout32("STEAMSCREENSHOTS_INTERFACE_VERSION001").unwrap();
+        assert_eq!(sk, "ISteamScreenshots");
+        assert_eq!(sm.len(), 6);
+        assert!(sm.iter().all(|(_, b)| *b != UNKNOWN));
         assert!(layout("NotAnInterface001").is_none());
     }
 

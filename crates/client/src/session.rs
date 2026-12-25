@@ -1257,6 +1257,8 @@ async fn online(
                 Some(Command::LoadPlayerGames { steam_id, language }) => st.load_player_games(steam_id, language, sink),
                 Some(Command::LoadAchievementProgress { app_ids }) => st.load_achievement_progress(app_ids, sink),
                 Some(Command::LoadAchievements { app_id, language }) => st.load_achievements(app_id, language, sink),
+                Some(Command::SetAchievement { app_id, name, unlocked }) => st.set_achievement(app_id, name, unlocked, sink),
+                Some(Command::ResetStats { app_id, achievements_too }) => st.reset_stats(app_id, achievements_too, sink),
                 Some(Command::ActivateKey { key }) => st.activate_key(key, sink),
                 Some(Command::Install(req)) => {
                     // A download being cancelled doesn't count: "Apply now" restarts it.
@@ -3105,33 +3107,102 @@ impl Online {
     fn load_achievements(&self, app_id: AppId, language: String, sink: &Sink) {
         let (conn, sink, me) = (self.conn.clone(), sink.clone(), self.me);
         tokio::spawn(async move {
-            let schema = conn
-                .call::<_, CPlayerGetGameAchievementsResponse>("Player.GetGameAchievements#1", &CPlayerGetGameAchievementsRequest { appid: Some(app_id), language: Some(language), hash_only: Some(false) })
-                .await;
-            let mine = conn.call::<_, CPlayerGetUserAchievementsResponse>("Player.GetUserAchievements#1", &CPlayerGetUserAchievementsRequest { steamid: Some(me), appid: Some(app_id) }).await;
-            let result = match schema {
-                Err(e) => Err(e.to_string()),
-                Ok(schema) => {
-                    let unlocked: HashMap<u32, u64> = mine.map(|m| m.achievements.iter().filter(|a| a.unlocked()).map(|a| (a.internal_key(), a.unlock_time() as u64)).collect()).unwrap_or_default();
-                    let image = |file: &str| if file.is_empty() { String::new() } else { format!("https://shared.akamai.steamstatic.com/community_assets/images/apps/{app_id}/{file}") };
-                    Ok(schema
-                        .achievements
-                        .iter()
-                        .filter(|a| !a.archived())
-                        .map(|a| model::Achievement {
-                            name: a.localized_name().to_string(),
-                            description: a.localized_desc().to_string(),
-                            icon: image(a.icon()),
-                            icon_gray: image(a.icon_gray()),
-                            hidden: a.hidden(),
-                            unlocked: unlocked.contains_key(&a.internal_key()),
-                            unlock_time: unlocked.get(&a.internal_key()).copied().unwrap_or(0),
-                            global_percent: a.player_percent_unlocked().parse().unwrap_or(0.0),
-                        })
-                        .collect())
+            Self::reload_achievements(conn, me, app_id, language, sink).await;
+        });
+    }
+
+async fn reload_achievements(conn: Connection, me: SteamId, app_id: AppId, language: String, sink: Sink) {
+    let schema = conn
+        .call::<_, CPlayerGetGameAchievementsResponse>("Player.GetGameAchievements#1", &CPlayerGetGameAchievementsRequest { appid: Some(app_id), language: Some(language), hash_only: Some(false) })
+        .await;
+    let mine = conn.call::<_, CPlayerGetUserAchievementsResponse>("Player.GetUserAchievements#1", &CPlayerGetUserAchievementsRequest { steamid: Some(me), appid: Some(app_id) }).await;
+    let result = match schema {
+        Err(e) => Err(e.to_string()),
+        Ok(schema) => {
+            let unlocked: HashMap<u32, u64> = mine.map(|m| m.achievements.iter().filter(|a| a.unlocked()).map(|a| (a.internal_key(), a.unlock_time() as u64)).collect()).unwrap_or_default();
+            let image = |file: &str| if file.is_empty() { String::new() } else { format!("https://shared.akamai.steamstatic.com/community_assets/images/apps/{app_id}/{file}") };
+            Ok(schema
+                .achievements
+                .iter()
+                .filter(|a| !a.archived())
+                .map(|a| model::Achievement {
+                    name: a.localized_name().to_string(),
+                    description: a.localized_desc().to_string(),
+                    icon: image(a.icon()),
+                    icon_gray: image(a.icon_gray()),
+                    hidden: a.hidden(),
+                    unlocked: unlocked.contains_key(&a.internal_key()),
+                    unlock_time: unlocked.get(&a.internal_key()).copied().unwrap_or(0),
+                    global_percent: a.player_percent_unlocked().parse().unwrap_or(0.0),
+                })
+                .collect())
+        }
+    };
+    sink(Event::Achievements { app_id, result });
+}
+
+    fn set_achievement(&self, app_id: AppId, name: String, unlocked: bool, sink: &Sink) {
+        let (conn, sink, me) = (self.conn.clone(), sink.clone(), self.me);
+        tokio::spawn(async move {
+            let stats = match crate::ipc::user_stats(&conn, app_id, me, "english").await {
+                Ok(s) => s,
+                Err(e) => {
+                    sink(Event::Error(format!("Couldn't load stats for app {app_id}: {e}")));
+                    return;
                 }
             };
-            sink(Event::Achievements { app_id, result });
+            let target = stats
+                .achievements
+                .iter()
+                .find(|a| a.name == name || a.name.eq_ignore_ascii_case(&name))
+                .or_else(|| stats.achievements.iter().find(|a| a.display_name == name || a.display_name.eq_ignore_ascii_case(&name)));
+            let Some(ach) = target else {
+                sink(Event::Error(format!("Achievement '{name}' not found for app {app_id}")));
+                return;
+            };
+            let mut values: Vec<(u32, u32)> = stats.stats.iter().map(|s| (s.id, s.value)).collect();
+            let entry = match values.iter_mut().find(|(id, _)| *id == ach.block) {
+                Some(e) => e,
+                None => {
+                    values.push((ach.block, 0));
+                    values.last_mut().unwrap()
+                }
+            };
+            if unlocked {
+                entry.1 |= 1u32 << ach.bit;
+            } else {
+                entry.1 &= !(1u32 << ach.bit);
+            }
+            let (eresult, _) = crate::ipc::store_stats(&conn, app_id, me, &values, stats.crc, false).await;
+            if eresult != net::eresult::OK {
+                sink(Event::Error(net::eresult::describe(eresult, "store achievement")));
+                return;
+            }
+            Self::reload_achievements(conn, me, app_id, "english".into(), sink).await;
+        });
+    }
+
+    fn reset_stats(&self, app_id: AppId, achievements_too: bool, sink: &Sink) {
+        let (conn, sink, me) = (self.conn.clone(), sink.clone(), self.me);
+        tokio::spawn(async move {
+            let stats = match crate::ipc::user_stats(&conn, app_id, me, "english").await {
+                Ok(s) => s,
+                Err(e) => {
+                    sink(Event::Error(format!("Couldn't load stats for app {app_id}: {e}")));
+                    return;
+                }
+            };
+            let values: Vec<(u32, u32)> = if achievements_too {
+                Vec::new()
+            } else {
+                stats.stats.iter().map(|s| (s.id, if matches!(s.kind, 1..=3) { s.default } else { s.value })).collect()
+            };
+            let (eresult, _) = crate::ipc::store_stats(&conn, app_id, me, &values, stats.crc, achievements_too).await;
+            if eresult != net::eresult::OK {
+                sink(Event::Error(net::eresult::describe(eresult, "reset stats")));
+                return;
+            }
+            Self::reload_achievements(conn, me, app_id, "english".into(), sink).await;
         });
     }
 

@@ -432,6 +432,18 @@ impl Plugins {
                         ctx.send(Command::LoadAchievementProgress { app_ids });
                     }
                 }
+                Request::SetAchievement { app_id, name, unlocked } => {
+                    ctx.send(Command::SetAchievement { app_id, name, unlocked });
+                }
+                Request::ResetStats { app_id, achievements_too } => {
+                    ctx.send(Command::ResetStats { app_id, achievements_too });
+                }
+                Request::IdleStart { app_ids, pause_on_launch } => {
+                    ctx.send(Command::IdleStart { app_ids, duration: None, pause_on_launch });
+                }
+                Request::IdleStop => {
+                    ctx.send(Command::IdleStop);
+                }
             }
         }
         self.persist(p);
@@ -684,6 +696,7 @@ fn snapshot(ctx: &Ctx, wants: Wants, store: Option<&Mutex<StoreCache>>) -> Snaps
         currency,
         achievement_progress: Arc::new(achievement_progress),
         achievements: Arc::new(achievements),
+        idling: ctx.state.idle.games.iter().map(|(id, _)| *id).collect(),
         store: Arc::new(store),
         searches: Arc::new(searches),
         app_names: Arc::new(app_names),

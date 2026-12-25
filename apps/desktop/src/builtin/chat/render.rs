@@ -272,10 +272,7 @@ fn block(ui: &mut Ui, r: &mut Ctx, p: &Part) {
             chip(ui, t, icons::COINS, text.to_string());
         }
         Part::Effect(name) => chip(ui, t, icons::SPARKLE, t!("Chat effect: {name}", name = effect_name(name)).to_string()),
-        Part::Sticker(name) => {
-            let s = t.dense(120.0);
-            ui.add(egui::Image::new(model::chat::sticker_url(name)).max_size(vec2(s, s)).show_loading_spinner(true)).on_hover_text(name);
-        }
+        Part::Sticker(name) => emoticons::sticker_block(ui, t, name, t.dense(120.0)),
         Part::Image { src, width, height } => image(ui, r, src, *width, *height),
         Part::Link { url, .. } if media::is_video(url) => media::video(ui, t, url),
         Part::Link { url, text } if !cards::is_image(url) => link(ui, r, url, text, true),

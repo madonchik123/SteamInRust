@@ -52,6 +52,10 @@ pub struct Prefs {
     pub toast_messages: bool,
     #[serde(default = "yes")]
     pub toast_notifications: bool,
+    #[serde(default)]
+    pub toast_friend_online: bool,
+    #[serde(default)]
+    pub toast_friend_game: bool,
     /// Offline mode was on at exit: start offline again, like Steam.
     pub wants_offline: bool,
     /// Start in offline mode by itself when Steam can't be reached.
@@ -176,6 +180,8 @@ impl Default for Prefs {
             cloud: true,
             toast_messages: true,
             toast_notifications: true,
+            toast_friend_online: false,
+            toast_friend_game: false,
             wants_offline: false,
             auto_offline: false,
             favorite_friends: Vec::new(),
@@ -207,10 +213,13 @@ pub struct Activate {
     pub result: Option<Result<Vec<String>, String>>,
 }
 
+#[derive(Clone)]
 pub struct Toast {
     pub title: String,
     pub body: String,
     pub until: f64,
+    /// Optional avatar URL (e.g. for Steam-style friend activity pop-ups).
+    pub avatar: Option<String>,
     /// When set, the toast shows a "Report issue" button that opens the
     /// diagnostic preview modal for this error.
     pub report_error: Option<String>,
@@ -372,6 +381,8 @@ impl SteamApp {
             cloud: prefs.cloud,
             toast_messages: prefs.toast_messages,
             toast_notifications: prefs.toast_notifications,
+            toast_friend_online: prefs.toast_friend_online,
+            toast_friend_game: prefs.toast_friend_game,
             tray_icon: prefs.tray_icon,
             show_in_dock: prefs.show_in_dock,
             start_big_picture: prefs.bigpicture_start,
@@ -533,6 +544,7 @@ impl SteamApp {
                     title: i18n::t!("SteamInRust closed unexpectedly").into(),
                     body: i18n::t!("Send a bug report with the scrubbed crash log?").into(),
                     until: 60.0,
+                    avatar: None,
                     report_error: Some(crash),
                 });
             }
@@ -541,11 +553,15 @@ impl SteamApp {
     }
 
     pub fn toast(&mut self, now: f64, title: impl Into<String>, body: impl Into<String>) {
-        self.toasts.push(Toast { title: title.into(), body: body.into(), until: now + 5.0, report_error: None });
+        self.toasts.push(Toast { title: title.into(), body: body.into(), until: now + 5.0, avatar: None, report_error: None });
+    }
+
+    pub fn toast_friend(&mut self, now: f64, title: impl Into<String>, body: impl Into<String>, avatar: Option<String>) {
+        self.toasts.push(Toast { title: title.into(), body: body.into(), until: now + 5.0, avatar, report_error: None });
     }
 
     pub fn toast_error(&mut self, now: f64, title: impl Into<String>, body: impl Into<String>, raw_error: String) {
-        self.toasts.push(Toast { title: title.into(), body: body.into(), until: now + 10.0, report_error: Some(raw_error) });
+        self.toasts.push(Toast { title: title.into(), body: body.into(), until: now + 10.0, avatar: None, report_error: Some(raw_error) });
     }
 
     pub fn open_report(&mut self, error: String) {
@@ -574,9 +590,25 @@ impl SteamApp {
                 }
             }
             crate::offline_ui::on_event(self, &e, now);
-            // What friends start doing, for the friends window's Activity tab.
+            // What friends start doing, for the friends window's Activity tab
+            // and optional Steam-style lower-right pop-up notifications (#265).
             if let Event::Personas(list) = &e {
-                self.friends_window.note_personas(&self.state, list);
+                let transitions = self.friends_window.note_personas(&self.state, list);
+                for (friend_id, what) in transitions {
+                    use crate::friends_window::Did;
+                    let p = list.iter().find(|x| x.steam_id == friend_id);
+                    let name = p.map(|x| x.display_name()).unwrap_or_else(|| self.state.persona(friend_id).display_name());
+                    let avatar = p.and_then(|x| x.avatar_hash.as_deref()).map(|h| model::art::avatar(Some(h)));
+                    match what {
+                        Did::CameOnline if self.prefs.toast_friend_online => {
+                            self.toast_friend(now, name, i18n::t!("is now online"), avatar);
+                        }
+                        Did::Playing(game) if self.prefs.toast_friend_game => {
+                            self.toast_friend(now, name, i18n::t!("is playing {game}", game = game), avatar);
+                        }
+                        _ => {}
+                    }
+                }
             }
             self.state.apply(&e);
             match &e {
@@ -591,6 +623,13 @@ impl SteamApp {
                         self.prefs.auto_login = None;
                     }
                     self.saved = client::store::load();
+                    if let Some(target) = self.login.pending_switch.take() {
+                        if self.saved.iter().any(|s| s.account_name == target) {
+                            self.login.adding = false;
+                            self.login.signing_in = Some(target.clone());
+                            self.client.send(Command::LoginSaved { account: target });
+                        }
+                    }
                 }
                 // Store actions that failed (they used to be silent).
                 Event::StoreError(e) => self.toast(now, i18n::tr_dyn(e), ""),
@@ -1432,6 +1471,8 @@ impl eframe::App for SteamApp {
             self.prefs.auto_updates = f.auto_updates;
             self.prefs.toast_messages = f.toast_messages;
             self.prefs.toast_notifications = f.toast_notifications;
+            self.prefs.toast_friend_online = f.toast_friend_online;
+            self.prefs.toast_friend_game = f.toast_friend_game;
             self.prefs.fps_corner = f.fps_corner;
             if self.prefs.overlay_hotkey != f.overlay_hotkey || self.prefs.screenshot_hotkey != f.screenshot_hotkey {
                 self.prefs.overlay_hotkey = f.overlay_hotkey.clone();

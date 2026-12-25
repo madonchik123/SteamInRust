@@ -405,7 +405,7 @@ fn reactions(ui: &mut Ui, t: &Theme, env: &Env, to: ChatTarget, m: &Msg) {
             }
             let ir = Rect::from_min_size(pos2(rect.left() + pad, rect.center().y - img / 2.0), vec2(img, img));
             if r.sticker {
-                egui::Image::new(model::chat::sticker_url(&r.name)).paint_at(ui, ir);
+                super::emoticons::sticker_cell(ui, t, ir, &r.name);
             } else {
                 super::emoticons::cell(ui, t, ir, &r.name);
             }

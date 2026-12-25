@@ -116,8 +116,9 @@ impl Manifest {
         Ok(m)
     }
 
-    /// Parse a manifest downloaded from the CDN (a zip with one entry).
-    pub fn from_cdn(zipped: &[u8]) -> Result<Manifest> {
+    /// Unzip a manifest downloaded from the CDN (a zip with one entry), keeping
+    /// the authentic Valve-signed bytes (`PAYLOAD`, `METADATA`, `SIGNATURE`, `END`).
+    pub fn unzip_cdn(zipped: &[u8]) -> Result<Vec<u8>> {
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zipped)).map_err(|e| Error::Format(format!("manifest zip: {e}")))?;
         let file = archive.by_index(0).map_err(|e| Error::Format(format!("manifest zip: {e}")))?;
         if file.size() > MAX_MANIFEST_SIZE as u64 {
@@ -128,7 +129,12 @@ impl Manifest {
         if raw.len() > MAX_MANIFEST_SIZE {
             return Err(Error::Format("manifest exceeds 256 MiB limit".into()));
         }
-        Manifest::parse(&raw)
+        Ok(raw)
+    }
+
+    /// Parse a manifest downloaded from the CDN (a zip with one entry).
+    pub fn from_cdn(zipped: &[u8]) -> Result<Manifest> {
+        Manifest::parse(&Self::unzip_cdn(zipped)?)
     }
 
     /// Encode in `depotcache` format (plain filenames), so local verification
@@ -163,7 +169,7 @@ impl Manifest {
             ..Default::default()
         };
         let mut out = Vec::new();
-        for (magic, body) in [(PAYLOAD, payload.encode_to_vec()), (METADATA, meta.encode_to_vec())] {
+        for (magic, body) in [(PAYLOAD, payload.encode_to_vec()), (METADATA, meta.encode_to_vec()), (SIGNATURE, Vec::new())] {
             out.extend(magic.to_le_bytes());
             out.extend((body.len() as u32).to_le_bytes());
             out.extend(body);

@@ -80,6 +80,46 @@ pub(crate) fn register(e: &mut Engine, host: &Arc<Mutex<Host>>) {
         h.need(Permission::AchievementsRead)?;
         Ok(list(&mut h, app_id as u32).and_then(|l| l.iter().find(|a| a.name == name).map(achievement_map)).unwrap_or(Dynamic::UNIT))
     });
+
+    let h = host.clone();
+    e.register_fn("unlock_achievement", move |app_id: i64, name: &str| -> Result<(), Box<EvalAltResult>> {
+        let mut h = h.lock().unwrap();
+        h.need(Permission::AchievementsWrite)?;
+        if app_id <= 0 || name.trim().is_empty() {
+            return Err("invalid app_id or achievement name".into());
+        }
+        h.push(Request::SetAchievement { app_id: app_id as u32, name: name.to_string(), unlocked: true })
+    });
+
+    let h = host.clone();
+    e.register_fn("lock_achievement", move |app_id: i64, name: &str| -> Result<(), Box<EvalAltResult>> {
+        let mut h = h.lock().unwrap();
+        h.need(Permission::AchievementsWrite)?;
+        if app_id <= 0 || name.trim().is_empty() {
+            return Err("invalid app_id or achievement name".into());
+        }
+        h.push(Request::SetAchievement { app_id: app_id as u32, name: name.to_string(), unlocked: false })
+    });
+
+    let h = host.clone();
+    e.register_fn("remove_achievement", move |app_id: i64, name: &str| -> Result<(), Box<EvalAltResult>> {
+        let mut h = h.lock().unwrap();
+        h.need(Permission::AchievementsWrite)?;
+        if app_id <= 0 || name.trim().is_empty() {
+            return Err("invalid app_id or achievement name".into());
+        }
+        h.push(Request::SetAchievement { app_id: app_id as u32, name: name.to_string(), unlocked: false })
+    });
+
+    let h = host.clone();
+    e.register_fn("reset_stats", move |app_id: i64, achievements_too: bool| -> Result<(), Box<EvalAltResult>> {
+        let mut h = h.lock().unwrap();
+        h.need(Permission::AchievementsWrite)?;
+        if app_id <= 0 {
+            return Err("invalid app_id".into());
+        }
+        h.push(Request::ResetStats { app_id: app_id as u32, achievements_too })
+    });
 }
 
 /// Watches a game's achievement list for new unlocks. The first list seen is
@@ -198,5 +238,26 @@ mod tests {
         let mut q = run("fn on_event(name, data) { storage_set(name, \"x\"); }", &[Permission::Storage]);
         q.event(&ev[0]);
         assert!(q.take_storage().is_none());
+    }
+
+    #[test]
+    fn write_functions_require_permission_and_queue_requests() {
+        let denied = run(
+            r#"fn on_load() { unlock_achievement(440, "ACH_WIN"); }"#,
+            &[Permission::AchievementsRead],
+        );
+        assert!(denied.error.as_deref().is_some_and(|e| e.contains("achievements.write")), "{:?}", denied.error);
+
+        let p = run(
+            r#"fn on_load() { unlock_achievement(440, "ACH_WIN"); lock_achievement(440, "ACH_LOSE"); remove_achievement(440, "ACH_OLD"); reset_stats(440, true); }"#,
+            &[Permission::AchievementsWrite],
+        );
+        assert!(p.error.is_none(), "{:?}", p.error);
+        let reqs = p.drain();
+        assert_eq!(reqs.len(), 4);
+        assert!(matches!(&reqs[0], Request::SetAchievement { app_id: 440, name, unlocked: true } if name == "ACH_WIN"));
+        assert!(matches!(&reqs[1], Request::SetAchievement { app_id: 440, name, unlocked: false } if name == "ACH_LOSE"));
+        assert!(matches!(&reqs[2], Request::SetAchievement { app_id: 440, name, unlocked: false } if name == "ACH_OLD"));
+        assert!(matches!(&reqs[3], Request::ResetStats { app_id: 440, achievements_too: true }));
     }
 }

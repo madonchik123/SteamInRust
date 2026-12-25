@@ -1191,9 +1191,36 @@ fn account_menu_rows(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut V
         actions.push(nav("profile", Some("edit")));
     }
     crate::offline_ui::account_items(app, ui, t);
-    // Signing out leads to the account picker, which is also where you
-    // change account: one row for both.
+    // Quick account switching (#268): switch directly to another saved account
+    // or jump straight to the sign-in form to add a new one.
+    let current = app.state.account.as_str();
+    let others: Vec<client::store::SavedAccount> = app.saved.iter().filter(|a| !a.account_name.eq_ignore_ascii_case(current)).cloned().collect();
+    if !others.is_empty() {
+        let r = w::submenu_item(ui, t, icons::USERS, t!("Switch account"));
+        egui::containers::menu::SubMenu::new().show(ui, &r, |ui| {
+            ui.set_min_width(sub_width);
+            for acc in &others {
+                let label = if acc.persona_name.is_empty() { acc.account_name.as_str() } else { acc.persona_name.as_str() };
+                if w::menu_item(ui, t, icons::USER_CIRCLE, label).clicked() {
+                    app.login.pending_switch = Some(acc.account_name.clone());
+                    app.client.send(Command::LogOut);
+                }
+            }
+            ui.separator();
+            if w::menu_item(ui, t, icons::PLUS, t!("Add account…")).clicked() {
+                app.login.pending_switch = None;
+                app.login.adding = true;
+                app.client.send(Command::LogOut);
+            }
+        });
+    } else if w::menu_item(ui, t, icons::PLUS, t!("Add account…")).clicked() {
+        app.login.pending_switch = None;
+        app.login.adding = true;
+        app.client.send(Command::LogOut);
+    }
     if w::menu_item(ui, t, icons::SIGN_OUT, t!("Sign Out")).clicked() {
+        app.login.pending_switch = None;
+        app.login.adding = false;
         app.client.send(Command::LogOut);
     }
     if w::menu_item_tinted(ui, t, icons::POWER, t!("Exit"), Some(t.danger)).clicked() {
@@ -1358,44 +1385,82 @@ pub fn status_text(state: &client::State, p: &Persona) -> String {
     }
 }
 
+fn draw_toast_cards(ui: &mut Ui, t: &Theme, toasts: &[crate::app::Toast], open_report: &mut Option<String>) {
+    for toast in toasts.iter().rev().take(4) {
+        let card = w::component_frame(t, &t.components.toast).show(ui, |ui| {
+            ui.set_width(320.0);
+            ui.horizontal(|ui| {
+                if let Some(url) = &toast.avatar {
+                    w::avatar(ui, t, url, 36.0, None);
+                    ui.add_space(6.0);
+                }
+                ui.vertical(|ui| {
+                    ui.label(w::text_semibold(&toast.title, sz(t, 14.0), t.text));
+                    if !toast.body.is_empty() {
+                        ui.add(egui::Label::new(w::text(&toast.body, sz(t, 13.0), t.text_dim)).wrap().selectable(true));
+                    }
+                    if let Some(err) = &toast.report_error {
+                        ui.add_space(6.0);
+                        if w::button(ui, t, Some(icons::WARNING), t!("Report issue"), w::Kind::Secondary, w::Size::Sm).clicked() {
+                            *open_report = Some(err.clone());
+                        }
+                    }
+                });
+            });
+        });
+        // Accent bar inside the card, sized to it once the text is laid out.
+        let r = card.response.rect;
+        let bar = Rect::from_min_max(egui::pos2(r.left() + 9.0, r.top() + 10.0), egui::pos2(r.left() + 12.0, r.bottom() - 10.0));
+        let mark = t.look(&t.components.toast, ui::theme::Interact { selected: true, ..Default::default() });
+        if let ui::theme::ResolvedFill::Color(c) = mark.fill {
+            ui.painter().rect_filled(bar, egui::CornerRadius::same(2), c);
+        }
+        ui.add_space(8.0);
+    }
+}
+
 pub fn toasts(app: &mut SteamApp, ctx: &egui::Context) {
     let now = ctx.input(|i| i.time);
     app.toasts.retain(|t| t.until > now);
     if app.toasts.is_empty() {
         return;
     }
-    let t = &app.prefs.theme;
-    let above = if t.layout.status_bar { t.layout.status_bar_height + 14.0 } else { 20.0 };
+    let t = app.prefs.theme.clone();
+    let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
     let mut open_report: Option<String> = None;
-    egui::Area::new(egui::Id::unique("toasts"))
-        .anchor(Align2::RIGHT_BOTTOM, vec2(-20.0, -above))
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            for toast in app.toasts.iter().rev().take(4) {
-                let card = w::component_frame(t, &t.components.toast)
-                    .show(ui, |ui| {
-                        ui.set_width(320.0);
-                        ui.label(w::text_semibold(&toast.title, sz(&t, 14.0), t.text));
-                        if !toast.body.is_empty() {
-                            ui.add(egui::Label::new(w::text(&toast.body, sz(&t, 13.0), t.text_dim)).wrap().selectable(true));
-                        }
-                        if let Some(err) = &toast.report_error {
-                            ui.add_space(6.0);
-                            if w::button(ui, t, Some(icons::WARNING), t!("Report issue"), w::Kind::Secondary, w::Size::Sm).clicked() {
-                                open_report = Some(err.clone());
-                            }
-                        }
-                    });
-                // Accent bar inside the card, sized to it once the text is laid out.
-                let r = card.response.rect;
-                let bar = Rect::from_min_max(egui::pos2(r.left() + 9.0, r.top() + 10.0), egui::pos2(r.left() + 12.0, r.bottom() - 10.0));
-                let mark = t.look(&t.components.toast, ui::theme::Interact { selected: true, ..Default::default() });
-                if let ui::theme::ResolvedFill::Color(c) = mark.fill {
-                    ui.painter().rect_filled(bar, egui::CornerRadius::same(2), c);
-                }
-                ui.add_space(8.0);
-            }
+    if minimized {
+        // When the main window is minimized, show active pop-ups in a small
+        // borderless always-on-top window anchored to the bottom-right corner.
+        let count = app.toasts.len().min(4) as f32;
+        let size = vec2(352.0, (count * 76.0).max(76.0));
+        let mut builder = egui::ViewportBuilder::default()
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_always_on_top()
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(false)
+            .with_inner_size(size);
+        if let Some(mon) = ctx.input(|i| i.viewport().monitor_size) {
+            builder = builder.with_position(egui::pos2((mon.x - size.x - 16.0).max(0.0), (mon.y - size.y - 56.0).max(0.0)));
+        }
+        let snapshot = app.toasts.clone();
+        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("steam-toasts-popup"), builder, |ui, _| {
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                ui.with_layout(Layout::bottom_up(Align::Max), |ui| {
+                    draw_toast_cards(ui, &t, &snapshot, &mut open_report);
+                });
+            });
         });
+    } else {
+        let above = if t.layout.status_bar { t.layout.status_bar_height + 14.0 } else { 20.0 };
+        egui::Area::new(egui::Id::unique("toasts"))
+            .anchor(Align2::RIGHT_BOTTOM, vec2(-20.0, -above))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                draw_toast_cards(ui, &t, &app.toasts, &mut open_report);
+            });
+    }
     if let Some(err) = open_report {
         app.open_report(err);
     }

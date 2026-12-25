@@ -250,6 +250,10 @@ pub enum Command {
     LoadAchievementProgress { app_ids: Vec<AppId> },
     /// A game's achievements with which ones you've unlocked.
     LoadAchievements { app_id: AppId, language: String },
+    /// Unlock or lock/remove an achievement by API name or localized display name.
+    SetAchievement { app_id: AppId, name: String, unlocked: bool },
+    /// Reset a game's stats (and optionally its achievements too).
+    ResetStats { app_id: AppId, achievements_too: bool },
     /// Redeem a product key (CD key).
     ActivateKey { key: String },
     /// Install or update a game (queued; one download runs at a time).
@@ -467,6 +471,8 @@ impl std::fmt::Debug for Command {
             Command::LoadPlayerGames { steam_id, language } => f.debug_struct("LoadPlayerGames").field("steam_id", steam_id).field("language", language).finish(),
             Command::LoadAchievementProgress { app_ids } => f.debug_struct("LoadAchievementProgress").field("app_ids", app_ids).finish(),
             Command::LoadAchievements { app_id, language } => f.debug_struct("LoadAchievements").field("app_id", app_id).field("language", language).finish(),
+            Command::SetAchievement { app_id, name, unlocked } => f.debug_struct("SetAchievement").field("app_id", app_id).field("name", name).field("unlocked", unlocked).finish(),
+            Command::ResetStats { app_id, achievements_too } => f.debug_struct("ResetStats").field("app_id", app_id).field("achievements_too", achievements_too).finish(),
             Command::ActivateKey { .. } => f.debug_struct("ActivateKey").field("key", &"[REDACTED]").finish(),
             Command::Install(req) => f.debug_tuple("Install").field(req).finish(),
             Command::PauseDownload { app_id } => f.debug_struct("PauseDownload").field("app_id", app_id).finish(),

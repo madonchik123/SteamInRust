@@ -230,6 +230,8 @@ fn rows(bp: &mut BigPicture, f: &mut Frame) -> Vec<Row> {
         3 => vec![
             toggle(t!("New chat messages"), t!("Show a pop-up when a friend messages you."), flags.toast_messages, flag(|x| &mut x.toast_messages)),
             toggle(t!("Steam notifications"), t!("Show a pop-up for gifts, items, friend requests, sales and more."), flags.toast_notifications, flag(|x| &mut x.toast_notifications)),
+            toggle(t!("Friend comes online"), t!("Show a pop-up when a friend comes online (works while minimized)."), flags.toast_friend_online, flag(|x| &mut x.toast_friend_online)),
+            toggle(t!("Friend starts playing a game"), t!("Show a pop-up with their avatar and game title when a friend launches a game."), flags.toast_friend_game, flag(|x| &mut x.toast_friend_game)),
         ],
         4 => {
             let p = &f.app.prefs;

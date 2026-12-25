@@ -358,7 +358,10 @@ async fn upload_image(web: &Web, bytes: &[u8], name: &str) -> Result<Vec<u8>, St
         return Err(format!("Upload failed ({})", up.status()));
     }
     let s = |v: &serde_json::Value| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
-    let extra = [("success", "1".to_string()), ("ugcid", s(&r["ugcid"])), ("timestamp", s(&r["timestamp"])), ("hmac", s(&r["hmac"])), ("spoiler", "0".to_string())];
+    let mut extra = vec![("success", "1".to_string()), ("ugcid", s(&r["ugcid"])), ("timestamp", s(&r["timestamp"])), ("spoiler", "0".to_string())];
+    if let Some(hmac) = r.get("hmac").and_then(|v| v.as_str()).filter(|v| !v.is_empty()) {
+        extra.push(("hmac", hmac.to_string()));
+    }
     let commit: serde_json::Value = web.http.post(format!("{COMMUNITY}/chat/commitfileupload/")).header("Referer", format!("{COMMUNITY}/chat/")).form(&fields(&extra)).send().await.map_err(err)?.json().await.map_err(err)?;
     if commit["success"].as_i64() != Some(1) {
         return Err(format!("Steam didn't keep the picture ({})", commit["success"]));

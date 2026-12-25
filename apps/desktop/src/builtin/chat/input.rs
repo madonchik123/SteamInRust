@@ -351,7 +351,7 @@ fn grid(ui: &mut Ui, t: &Theme, items: &[(String, bool)], size: f32) -> Option<(
             }
             let image = r.shrink(t.spacing.xs / 2.0);
             if *sticker {
-                egui::Image::new(model::chat::sticker_url(name)).paint_at(ui, image);
+                crate::builtin::emoticons::sticker_cell(ui, t, image, name);
             } else {
                 crate::builtin::emoticons::cell(ui, t, image, name);
             }

@@ -44,7 +44,7 @@ pub use library::GameInfo;
 
 /// What `api_version()` answers. Bump it when functions are added, so
 /// plugins can check before calling them.
-pub const API_VERSION: i64 = 1;
+pub const API_VERSION: i64 = 2;
 
 /// Web requests a plugin can have waiting at once.
 pub const MAX_IN_FLIGHT: usize = 8;
@@ -70,11 +70,13 @@ pub enum Permission {
     TradesRead,
     TradesWrite,
     AchievementsRead,
+    AchievementsWrite,
     DownloadsWrite,
+    GamesIdle,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 18] = [
+    pub const ALL: [Permission; 20] = [
         Self::AccountRead,
         Self::FriendsRead,
         Self::LibraryRead,
@@ -92,7 +94,9 @@ impl Permission {
         Self::TradesRead,
         Self::TradesWrite,
         Self::AchievementsRead,
+        Self::AchievementsWrite,
         Self::DownloadsWrite,
+        Self::GamesIdle,
     ];
     pub fn key(self) -> &'static str {
         match self {
@@ -113,7 +117,9 @@ impl Permission {
             Self::TradesRead => "trades.read",
             Self::TradesWrite => "trades.write",
             Self::AchievementsRead => "achievements.read",
+            Self::AchievementsWrite => "achievements.write",
             Self::DownloadsWrite => "downloads.write",
+            Self::GamesIdle => "games.idle",
         }
     }
     pub fn describe(self) -> &'static str {
@@ -135,12 +141,14 @@ impl Permission {
             Self::TradesRead => "See your trade offers",
             Self::TradesWrite => "Decline or cancel trade offers, and suggest trades for you to review",
             Self::AchievementsRead => "See your achievements",
+            Self::AchievementsWrite => "Unlock, remove, and reset your achievements and stats",
             Self::DownloadsWrite => "Pause, resume, cancel and reorder your downloads",
+            Self::GamesIdle => "Report games as playing without having them installed",
         }
     }
     /// Permissions that act on your behalf or send data out get a warning in the UI.
     pub fn sensitive(self) -> bool {
-        matches!(self, Self::ChatRead | Self::ChatWrite | Self::StatusWrite | Self::Network | Self::TradesWrite | Self::DownloadsWrite)
+        matches!(self, Self::ChatRead | Self::ChatWrite | Self::StatusWrite | Self::Network | Self::TradesWrite | Self::DownloadsWrite | Self::AchievementsWrite | Self::GamesIdle)
     }
     fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|p| p.key() == s)
@@ -248,6 +256,8 @@ pub struct Snapshot {
     pub achievement_progress: Arc<HashMap<u32, (u32, u32)>>,
     /// Achievement lists by game, for the games loaded so far.
     pub achievements: Arc<HashMap<u32, Result<Vec<model::Achievement>, String>>>,
+    /// Games currently reported as playing without launching them (idle/SAM mode).
+    pub idling: Vec<u32>,
 }
 
 /// Things a plugin asked the host to do.
@@ -279,6 +289,14 @@ pub enum Request {
     LoadAchievements(u32),
     /// Load achievement progress (unlocked / total) for these games.
     LoadAchievementProgress(Vec<u32>),
+    /// Unlock or remove an achievement (by API name or display name).
+    SetAchievement { app_id: u32, name: String, unlocked: bool },
+    /// Reset a game's stats (and optionally its achievements too).
+    ResetStats { app_id: u32, achievements_too: bool },
+    /// Report games as playing without having them installed (up to 32 apps).
+    IdleStart { app_ids: Vec<u32>, pause_on_launch: bool },
+    /// Stop reporting idled games as playing.
+    IdleStop,
     PauseDownload(u32),
     ResumeDownload(u32),
     /// Cancel a download, or take it out of the queue.
@@ -1751,7 +1769,7 @@ name = \"T\"
             "#,
         );
         assert!(p.error.is_none(), "{:?}", p.error);
-        assert_eq!(p.take_storage().unwrap()["info"], "web 1.2.3 [\"storage\", \"network\"] 1");
+        assert_eq!(p.take_storage().unwrap()["info"], "web 1.2.3 [\"storage\", \"network\"] 2");
         assert!(p.logs().iter().any(|l| l == "warning: careful") && p.logs().iter().any(|l| l == "error: broke"));
         p.stop();
         assert_eq!(p.take_storage().unwrap()["bye"], "yes", "on_unload can still save");

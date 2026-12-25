@@ -91,7 +91,7 @@ struct Seen {
 }
 
 #[derive(Clone)]
-enum Did {
+pub(crate) enum Did {
     CameOnline,
     WentOffline,
     Playing(String),
@@ -173,9 +173,10 @@ impl FriendsWindow {
     }
 
     /// Note what friends started doing (from a persona update, before it's
-    /// applied) for the Activity tab.
-    pub fn note_personas(&mut self, state: &client::State, list: &[Persona]) {
+    /// applied) for the Activity tab, and return those transitions for pop-ups.
+    pub(crate) fn note_personas(&mut self, state: &client::State, list: &[Persona]) -> Vec<(SteamId, Did)> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let mut events = Vec::new();
         for p in list {
             if state.friends.get(&p.steam_id) != Some(&model::Relationship::Friend) {
                 continue;
@@ -194,11 +195,13 @@ impl FriendsWindow {
                 None
             };
             if let Some(what) = what {
+                events.push((p.steam_id, what.clone()));
                 self.seen.push(Seen { time: now, who: p.steam_id, what });
             }
         }
         let extra = self.seen.len().saturating_sub(200);
         self.seen.drain(..extra);
+        events
     }
 }
 

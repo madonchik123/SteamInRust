@@ -325,6 +325,7 @@ pub async fn run(
     cdn.rank().await;
 
     let mut jobs = Vec::new();
+    let mut raw_manifests: Vec<(u32, u64, Vec<u8>)> = Vec::new();
     let mut installed = Vec::new();
     // Installed depots left untouched this time (couldn't get their key).
     let mut kept: Vec<(u32, u64, u64, Option<AppId>)> = Vec::new();
@@ -349,13 +350,21 @@ pub async fn run(
         };
         let code = request_code(&conn, app.app_id, d.id, gid, &req.branch).await;
         let raw = cdn.manifest(d.id, gid, code).await.map_err(|e| e.to_string())?;
-        let mut manifest = depot::Manifest::from_cdn(&raw).map_err(|e| e.to_string())?;
+        let unzipped = depot::Manifest::unzip_cdn(&raw).map_err(|e| e.to_string())?;
+        let mut manifest = depot::Manifest::parse(&unzipped).map_err(|e| e.to_string())?;
         manifest.decrypt_names(&key).map_err(|e| e.to_string())?;
+        raw_manifests.push((d.id, gid, unzipped));
         let old_manifest = old
             .iter()
             .find(|(dep, _)| *dep == d.id)
             .and_then(|(dep, m)| std::fs::read(req.steam_root.join("depotcache").join(format!("{dep}_{m}.manifest"))).ok())
-            .and_then(|b| depot::Manifest::parse(&b).ok());
+            .and_then(|b| depot::Manifest::parse(&b).ok())
+            .and_then(|mut m| {
+                if m.encrypted_names {
+                    m.decrypt_names(&key).ok()?;
+                }
+                Some(m)
+            });
         installed.push((d.id, gid, size.max(manifest.original_size), d.dlc_app));
         jobs.push(depot::DepotJob { depot: d.id, manifest, key, old: old_manifest });
     }
@@ -432,14 +441,19 @@ pub async fn run(
     if !dropped.is_empty() {
         remove_dropped(&req, &dir, &dropped, &manifests);
     }
-    // Leave the same records Steam does, so both clients agree.
+    // Leave the exact Valve-signed CDN manifests in depotcache so the official
+    // Steam client accepts them without re-downloading or re-validating.
     let cache = req.steam_root.join("depotcache");
     let _ = std::fs::create_dir_all(&cache);
-    for m in &manifests {
-        let _ = std::fs::write(cache.join(format!("{}_{}.manifest", m.depot, m.gid)), m.to_bytes());
+    for (depot, gid, bytes) in &raw_manifests {
+        let _ = std::fs::write(cache.join(format!("{depot}_{gid}.manifest")), bytes);
     }
     let scripts = install_scripts(&manifests, &req, app.app_id);
     write_app_manifest(&req, &app, &folder, &installed, need, owner, &scripts, &shared, &os).map_err(|e| e.to_string())?;
+    let cleaned = clean_official_steam_download_state(&req.library, app.app_id);
+    if cleaned > 0 {
+        tracing::info!("removed {cleaned} stale official Steam download entries for {}", app.name);
+    }
     let _ = std::fs::remove_file(&marker);
     Ok(report)
 }
@@ -493,6 +507,7 @@ async fn install_shared(conn: &Connection, cdn: &Arc<depot::Cdn>, app: &OwnedApp
         let acf = std::fs::read_to_string(&acf_path).ok().and_then(|t| vdf::parse(&t).ok());
         let have = |depot: u32| acf.as_ref().and_then(|d| d.path(&["AppState", "InstalledDepots", &depot.to_string()])).and_then(|o| o.u64("manifest"));
         let mut jobs = Vec::new();
+        let mut raw_manifests: Vec<(u32, u64, Vec<u8>)> = Vec::new();
         for depot in depots {
             let Some((gid, _)) = source.iter().find(|d| d.id == depot).and_then(|d| d.manifest("public")) else { continue };
             if have(depot) == Some(gid) && dir.exists() {
@@ -510,11 +525,19 @@ async fn install_shared(conn: &Connection, cdn: &Arc<depot::Cdn>, app: &OwnedApp
             };
             let code = request_code(conn, from, depot, gid, "public").await;
             let raw = cdn.manifest(depot, gid, code).await.map_err(|e| e.to_string())?;
-            let mut manifest = depot::Manifest::from_cdn(&raw).map_err(|e| e.to_string())?;
+            let unzipped = depot::Manifest::unzip_cdn(&raw).map_err(|e| e.to_string())?;
+            let mut manifest = depot::Manifest::parse(&unzipped).map_err(|e| e.to_string())?;
             manifest.decrypt_names(&key).map_err(|e| e.to_string())?;
+            raw_manifests.push((depot, gid, unzipped));
             let old = have(depot)
                 .and_then(|m| std::fs::read(req.steam_root.join("depotcache").join(format!("{depot}_{m}.manifest"))).ok())
-                .and_then(|b| depot::Manifest::parse(&b).ok());
+                .and_then(|b| depot::Manifest::parse(&b).ok())
+                .and_then(|mut m| {
+                    if m.encrypted_names {
+                        m.decrypt_names(&key).ok()?;
+                    }
+                    Some(m)
+                });
             jobs.push(depot::DepotJob { depot, manifest, key, old });
         }
         if jobs.is_empty() {
@@ -525,8 +548,8 @@ async fn install_shared(conn: &Connection, cdn: &Arc<depot::Cdn>, app: &OwnedApp
         depot::install(cdn.clone(), &dir, jobs, progress.clone()).await.map_err(|e| e.to_string())?;
         let cache = req.steam_root.join("depotcache");
         let _ = std::fs::create_dir_all(&cache);
-        for m in &manifests {
-            let _ = std::fs::write(cache.join(format!("{}_{}.manifest", m.depot, m.gid)), m.to_bytes());
+        for (depot, gid, bytes) in &raw_manifests {
+            let _ = std::fs::write(cache.join(format!("{depot}_{gid}.manifest")), bytes);
         }
         write_shared_manifest(&acf_path, acf.as_ref(), from, &name, &install_dir, &manifests).map_err(|e| e.to_string())?;
     }
@@ -757,6 +780,59 @@ fn dir_size(dir: &Path) -> u64 {
     total
 }
 
+/// Check whether the official Steam client has pending/in-progress download
+/// files for `app_id` in `library/steamapps` (`downloading/<id>`, `temp/<id>`,
+/// or `downloading/state_<id>_*.patch`).
+pub fn official_steam_download_pending(library: &Path, app_id: AppId) -> bool {
+    let steamapps = library.join("steamapps");
+    let dl = steamapps.join("downloading");
+    if dl.join(app_id.to_string()).exists() || steamapps.join("temp").join(app_id.to_string()).exists() {
+        return true;
+    }
+    let prefix = format!("state_{app_id}_");
+    std::fs::read_dir(dl)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+}
+
+/// Remove stale official Steam download state for `app_id` once SteamInRust
+/// has written an up-to-date `appmanifest_<app_id>.acf` (`StateFlags: 4`), so
+/// official Steam doesn't think an update is still pending and re-download it.
+pub fn clean_official_steam_download_state(library: &Path, app_id: AppId) -> usize {
+    let steamapps = library.join("steamapps");
+    let dl = steamapps.join("downloading");
+    let mut removed = 0;
+    let remove_entry = |path: &Path| -> bool {
+        let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
+        if local::is_symlink_or_reparse(&meta) {
+            return false;
+        }
+        let ok = if meta.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+        if let Err(e) = ok {
+            tracing::warn!("couldn't remove stale Steam download entry {}: {e}", path.display());
+            false
+        } else {
+            true
+        }
+    };
+    for p in [dl.join(app_id.to_string()), steamapps.join("temp").join(app_id.to_string())] {
+        if remove_entry(&p) {
+            removed += 1;
+        }
+    }
+    let prefix = format!("state_{app_id}_");
+    if let Ok(entries) = std::fs::read_dir(&dl) {
+        for e in entries.flatten() {
+            if e.file_name().to_string_lossy().starts_with(&prefix) && remove_entry(&e.path()) {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
 #[allow(clippy::too_many_arguments)]
 fn write_app_manifest(req: &InstallRequest, app: &OwnedApp, install_dir: &str, depots: &[(u32, u64, u64, Option<AppId>)], size: u64, owner: u64, scripts: &[(u32, String)], shared: &[(u32, AppId)], os: &str) -> std::io::Result<()> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -778,17 +854,36 @@ fn write_app_manifest(req: &InstallRequest, app: &OwnedApp, install_dir: &str, d
     if os != model::THIS_OS {
         user = user.with("platform_override_source", os).with("platform_override_dest", model::THIS_OS);
     }
+    let manifest_path = req.library.join("steamapps").join(format!("appmanifest_{}.acf", app.app_id));
+    let old_doc = std::fs::read_to_string(&manifest_path).ok().and_then(|t| vdf::parse(&t).ok());
+    let old_state = old_doc.as_ref().and_then(|d| d.obj("AppState"));
+    let old_str = |k: &str| old_state.and_then(|s| s.str(k)).map(String::from);
     let mut state = vdf::Obj::default()
         .with("appid", app.app_id.to_string())
-        .with("universe", "1")
+        .with("universe", "1");
+    if let Some(launcher) = old_str("LauncherPath") {
+        state = state.with("LauncherPath", launcher);
+    }
+    state = state
         .with("name", &app.name)
         .with("StateFlags", "4")
         .with("installdir", install_dir)
         .with("LastUpdated", now.to_string())
+        .with("LastPlayed", old_str("LastPlayed").unwrap_or_else(|| "0".into()))
         .with("SizeOnDisk", size.to_string())
+        .with("StagingSize", "0")
         .with("buildid", build.to_string())
         .with("LastOwner", owner.to_string())
-        .with("AutoUpdateBehavior", "0")
+        .with("DownloadType", "1")
+        .with("UpdateResult", "0")
+        .with("BytesToDownload", "0")
+        .with("BytesDownloaded", "0")
+        .with("BytesToStage", "0")
+        .with("BytesStaged", "0")
+        .with("TargetBuildID", build.to_string())
+        .with("AutoUpdateBehavior", old_str("AutoUpdateBehavior").unwrap_or_else(|| "0".into()))
+        .with("AllowOtherDownloadsWhileRunning", old_str("AllowOtherDownloadsWhileRunning").unwrap_or_else(|| "0".into()))
+        .with("ScheduledAutoUpdate", "0")
         .with_obj("InstalledDepots", installed);
     // Like Steam: the install scripts per depot, and the shared
     // redistributables (depot -> the app they come from).
@@ -800,7 +895,7 @@ fn write_app_manifest(req: &InstallRequest, app: &OwnedApp, install_dir: &str, d
     }
     let state = state.with_obj("UserConfig", user.clone()).with_obj("MountedConfig", user);
     let doc = vdf::Obj::default().with_obj("AppState", state);
-    std::fs::write(req.library.join("steamapps").join(format!("appmanifest_{}.acf", app.app_id)), vdf::write(&doc))
+    std::fs::write(manifest_path, vdf::write(&doc))
 }
 
 #[cfg(test)]
@@ -1200,5 +1295,63 @@ mod update_hours_tests {
         let mut old = serde_json::to_value(req(4, true)).unwrap();
         old.as_object_mut().unwrap().remove("auto");
         assert!(!serde_json::from_value::<InstallRequest>(old).unwrap().auto);
+    }
+
+    #[test]
+    fn detects_and_cleans_only_this_apps_official_steam_download_state() {
+        let root = std::env::temp_dir().join(format!("sir-steam-dl-clean-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dl = root.join("steamapps").join("downloading");
+        let tmp = root.join("steamapps").join("temp");
+        std::fs::create_dir_all(dl.join("236390")).unwrap();
+        std::fs::create_dir_all(dl.join("999")).unwrap();
+        std::fs::create_dir_all(tmp.join("236390")).unwrap();
+        std::fs::create_dir_all(tmp.join("999")).unwrap();
+        std::fs::write(dl.join("state_236390_236391.patch"), b"patch").unwrap();
+        std::fs::write(dl.join("state_236390_236394.patch"), b"patch").unwrap();
+        std::fs::write(dl.join("state_999_1000.patch"), b"other").unwrap();
+
+        assert!(official_steam_download_pending(&root, 236390));
+        assert!(official_steam_download_pending(&root, 999));
+        assert!(!official_steam_download_pending(&root, 12345));
+
+        let removed = clean_official_steam_download_state(&root, 236390);
+        assert_eq!(removed, 4);
+        assert!(!official_steam_download_pending(&root, 236390));
+        assert!(official_steam_download_pending(&root, 999));
+        assert!(dl.join("state_999_1000.patch").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn write_app_manifest_matches_official_steam_up_to_date_fields() {
+        let root = std::env::temp_dir().join(format!("sir-steam-manifest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let sa = root.join("steamapps");
+        std::fs::create_dir_all(&sa).unwrap();
+        let acf = sa.join("appmanifest_236390.acf");
+        std::fs::write(
+            &acf,
+            "\"AppState\"\n{\n\t\"LauncherPath\"\t\t\"C:\\\\Steam\\\\steam.exe\"\n\t\"LastPlayed\"\t\t\"1700000000\"\n\t\"AutoUpdateBehavior\"\t\t\"2\"\n\t\"TargetBuildID\"\t\t\"111\"\n\t\"ScheduledAutoUpdate\"\t\t\"1700000999\"\n\t\"StateFlags\"\t\t\"1030\"\n}\n",
+        ).unwrap();
+        let req = InstallRequest { app_id: 236390, library: root.clone(), steam_root: root.clone(), branch: "public".into(), language: "english".into(), skip_dlc: vec![], add_dlc: vec![], os: model::THIS_OS.into(), auto: false };
+        let app = OwnedApp { app_id: 236390, name: "War Thunder".into(), branches: vec![model::Branch { name: "public".into(), build_id: 27648199, ..Default::default() }], ..Default::default() };
+        write_app_manifest(&req, &app, "War Thunder", &[(236391, 42, 100, None)], 100, 7656, &[], &[], model::THIS_OS).unwrap();
+        let parsed = vdf::parse(&std::fs::read_to_string(&acf).unwrap()).unwrap();
+        let st = parsed.obj("AppState").unwrap();
+        assert_eq!(st.str("StateFlags"), Some("4"));
+        assert_eq!(st.str("buildid"), Some("27648199"));
+        assert_eq!(st.str("TargetBuildID"), Some("27648199"));
+        assert_eq!(st.str("ScheduledAutoUpdate"), Some("0"));
+        assert_eq!(st.str("UpdateResult"), Some("0"));
+        assert_eq!(st.str("StagingSize"), Some("0"));
+        assert_eq!(st.str("BytesToDownload"), Some("0"));
+        assert_eq!(st.str("BytesDownloaded"), Some("0"));
+        assert_eq!(st.str("BytesToStage"), Some("0"));
+        assert_eq!(st.str("BytesStaged"), Some("0"));
+        assert_eq!(st.str("LastPlayed"), Some("1700000000"));
+        assert_eq!(st.str("AutoUpdateBehavior"), Some("2"));
+        assert_eq!(st.str("LauncherPath"), Some("C:\\Steam\\steam.exe"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

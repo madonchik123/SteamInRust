@@ -7,9 +7,15 @@ use model::chat;
 use ui::{Theme, widgets as w};
 
 pub fn texture(ctx: &Context, name: &str, size: Vec2, large: bool) -> Option<SizedTexture> {
-    for url in chat::emoticon_urls(name, large) {
+    texture_from_urls(ctx, chat::emoticon_urls(name, large), size, false).0
+}
+
+/// Returns `(texture, pending)`. `always_from_bytes` forces `Image::from_bytes`
+/// for extensionless URLs (stickers can be static PNG/JPEG, APNG, GIF or WebP).
+fn texture_from_urls(ctx: &Context, urls: impl IntoIterator<Item = String>, size: Vec2, always_from_bytes: bool) -> (Option<SizedTexture>, bool) {
+    for url in urls {
         let bytes = match ctx.try_load_bytes(&url) {
-            Ok(BytesPoll::Pending { .. }) => return None,
+            Ok(BytesPoll::Pending { .. }) => return (None, true),
             Ok(BytesPoll::Ready { bytes, .. }) => bytes,
             Err(_) => continue,
         };
@@ -23,7 +29,7 @@ pub fn texture(ctx: &Context, name: &str, size: Vec2, large: bool) -> Option<Siz
             })
         };
         let had_frames = has_frames();
-        let image = if animated {
+        let image = if animated || always_from_bytes {
             Image::from_bytes(url, bytes)
         } else {
             Image::new(url)
@@ -33,13 +39,54 @@ pub fn texture(ctx: &Context, name: &str, size: Vec2, large: bool) -> Option<Siz
                 if !had_frames && has_frames() {
                     ctx.request_repaint();
                 }
-                return Some(texture);
+                return (Some(texture), false);
             }
-            Ok(TexturePoll::Pending { .. }) => return None,
+            Ok(TexturePoll::Pending { .. }) => return (None, true),
             Err(_) => continue,
         }
     }
-    None
+    (None, false)
+}
+
+pub fn sticker_texture(ctx: &Context, name: &str, size: Vec2) -> (Option<SizedTexture>, bool) {
+    texture_from_urls(ctx, chat::sticker_urls(name), size, true)
+}
+
+/// Draw a sticker in a fixed-size picker or reaction cell with a fallback.
+pub fn sticker_cell(ui: &Ui, t: &Theme, rect: Rect, name: &str) {
+    let (tex, pending) = sticker_texture(ui.ctx(), name, rect.size());
+    if let Some(texture) = tex {
+        paint(ui, rect, texture);
+    } else if !pending {
+        ui.painter()
+            .with_clip_rect(rect.intersect(ui.clip_rect()))
+            .text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                format!("[{name}]"),
+                w::font(t.typography.body_s.size.min(rect.height())),
+                t.text_dim,
+            );
+    }
+}
+
+/// Draw a standalone sticker in a chat message (spinner while loading, name fallback on failure).
+pub fn sticker_block(ui: &mut Ui, t: &Theme, name: &str, size: f32) {
+    let (tex, pending) = sticker_texture(ui.ctx(), name, Vec2::splat(size));
+    if let Some(texture) = tex {
+        let scale = (size / texture.size.x.max(1.0)).min(size / texture.size.y.max(1.0));
+        let drawn = texture.size * scale;
+        let (rect, response) = ui.allocate_exact_size(drawn, egui::Sense::hover());
+        Image::new(texture).paint_at(ui, rect);
+        response.on_hover_text(name);
+    } else if pending {
+        let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+        ui.put(rect, egui::Spinner::new().size(size * 0.28));
+        response.on_hover_text(name);
+    } else {
+        ui.add(egui::Label::new(w::body_m(t, format!("[{name}]"), t.text_dim)).wrap_mode(egui::TextWrapMode::Extend))
+            .on_hover_text(name);
+    }
 }
 
 pub fn paint(ui: &Ui, rect: Rect, texture: SizedTexture) {
@@ -120,6 +167,40 @@ mod tests {
             out.textures_delta.clear();
         }
         assert_ne!(frames[0], frames[1]);
+    }
+
+    #[test]
+    fn sticker_falls_back_to_fastly_and_decodes_extensionless_png() {
+        let ctx = Context::default();
+        egui_extras::install_image_loaders(&ctx);
+        let mut png = Vec::new();
+        let img = RgbaImage::from_pixel(4, 4, Rgba([10, 200, 120, 255]));
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let urls: Vec<_> = chat::sticker_urls("cool_sticker").collect();
+        assert_eq!(urls.len(), 2);
+        // Only register on the Fastly fallback URL (no file extension).
+        ctx.include_bytes(urls[1].clone(), png);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let mut done = false;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |_| {
+                let (found, pending) = sticker_texture(&ctx, "cool_sticker", Vec2::splat(120.0));
+                if let Some(tex) = found {
+                    assert!(!pending);
+                    assert_eq!(tex.size, Vec2::splat(4.0));
+                    assert!(sticker_texture(&ctx, "../bad", Vec2::splat(120.0)).0.is_none());
+                    done = true;
+                } else {
+                    assert!(pending, "expected extensionless PNG sticker to decode or stay pending");
+                }
+            });
+            out.textures_delta.clear();
+            if done {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "sticker PNG didn't finish decoding");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     #[test]
