@@ -3540,3 +3540,12 @@
 "Restore dismissed entries" = "恢复已隐藏的项目"
 "Entry hidden. The download is still queued." = "已隐藏此项目，下载仍在队列中。"
 "Update hidden. Automatic updates are unchanged." = "已隐藏此更新，自动更新设置未变更。"
+
+"is now online" = "已上线"
+"is playing {game}" = "正在玩 {game}"
+"Friend comes online" = "好友上线"
+"Show a pop-up when a friend comes online (works while minimized)." = "好友上线时显示弹窗（最小化时也可显示）。"
+"Friend starts playing a game" = "好友开始游戏"
+"Show a pop-up with their avatar and game title when a friend launches a game." = "好友启动游戏时显示带头像和游戏名的弹窗。"
+"Add account…" = "添加账号…"
+"Switch account" = "切换账号"

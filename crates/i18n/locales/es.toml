@@ -3540,3 +3540,12 @@
 "Restore dismissed entries" = "Restaurar elementos ocultos"
 "Entry hidden. The download is still queued." = "Elemento oculto. La descarga sigue en cola."
 "Update hidden. Automatic updates are unchanged." = "Actualización oculta. Las actualizaciones automáticas no han cambiado."
+
+"is now online" = "está en línea"
+"is playing {game}" = "está jugando a {game}"
+"Friend comes online" = "Un amigo se conecta"
+"Show a pop-up when a friend comes online (works while minimized)." = "Mostrar una ventana emergente cuando un amigo se conecte (funciona minimizado)."
+"Friend starts playing a game" = "Un amigo empieza a jugar"
+"Show a pop-up with their avatar and game title when a friend launches a game." = "Mostrar una ventana emergente con su avatar y el título del juego cuando un amigo inicie un juego."
+"Add account…" = "Añadir cuenta…"
+"Switch account" = "Cambiar cuenta"
