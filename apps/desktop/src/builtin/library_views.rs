@@ -79,7 +79,7 @@ impl Library {
     }
 
     /// Open a tab of the page bar: its overview, not a game's page.
-    fn open_tab(&mut self, tab: Tab) {
+    pub(super) fn open_tab(&mut self, tab: Tab) {
         self.tab = tab;
         self.selected = None;
     }
@@ -90,28 +90,7 @@ impl Library {
         let n = self.adv.count();
         let tip = if n > 0 { format!("{} ({n})", t!("Filters")) } else { t!("Filters").to_string() };
         let r = w::icon_box(ui, t, icons::FUNNEL, &tip, n > 0 || self.filters_open);
-        // Under the button, over the page (not the game list), inside the window.
-        let screen = ui.ctx().content_rect();
-        let margin = t.spacing.lg;
-        let left = self.page_left.max(screen.left()) + margin;
-        let width = (screen.right() - margin - left).clamp(280.0, 860.0);
-        let x = r.rect.center().x.clamp(left + width / 2.0, (screen.right() - margin - width / 2.0).max(left + width / 2.0));
-        let anchor = Rect::from_min_max(pos2(x - 1.0, r.rect.top()), pos2(x + 1.0, r.rect.bottom()));
-        egui::Popup::from_toggle_button_response(&r)
-            .anchor(egui::PopupAnchor::ParentRect(anchor))
-            .align(egui::RectAlign::BOTTOM)
-            .align_alternatives(&[egui::RectAlign::BOTTOM])
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .width(width)
-            .show(|ui| {
-                ui.set_width(width - t.spacing.md * 2.0);
-                self.adv_panel(ui, t, ctx)
-            });
-        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&r));
-        if open != self.filters_open {
-            self.filters_open = open;
-            ui.ctx().request_repaint();
-        }
+        self.filters_popup(t, ctx, &r);
         if w::icon_box(ui, t, icons::CLOCK, t!("Recent games"), self.recent).clicked() {
             self.recent = !self.recent;
         }
@@ -136,6 +115,32 @@ impl Library {
                     self.adv.systems.insert(os);
                 }
             }
+        }
+    }
+
+    /// The filters, in a popup under their button `r`.
+    pub(super) fn filters_popup(&mut self, t: &Theme, ctx: &mut Ctx, r: &egui::Response) {
+        // Under the button, over the page (not the game list), inside the window.
+        let screen = r.ctx.content_rect();
+        let margin = t.spacing.lg;
+        let left = self.page_left.max(screen.left()) + margin;
+        let width = (screen.right() - margin - left).clamp(280.0, 860.0);
+        let x = r.rect.center().x.clamp(left + width / 2.0, (screen.right() - margin - width / 2.0).max(left + width / 2.0));
+        let anchor = Rect::from_min_max(pos2(x - 1.0, r.rect.top()), pos2(x + 1.0, r.rect.bottom()));
+        egui::Popup::from_toggle_button_response(r)
+            .anchor(egui::PopupAnchor::ParentRect(anchor))
+            .align(egui::RectAlign::BOTTOM)
+            .align_alternatives(&[egui::RectAlign::BOTTOM])
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .width(width)
+            .show(|ui| {
+                ui.set_width(width - t.spacing.md * 2.0);
+                self.adv_panel(ui, t, ctx)
+            });
+        let open = egui::Popup::is_id_open(&r.ctx, egui::Popup::default_response_id(r));
+        if open != self.filters_open {
+            self.filters_open = open;
+            r.ctx.request_repaint();
         }
     }
 
@@ -384,7 +389,7 @@ impl Library {
 
     /// Favorites, your collections and Steam's dynamic ones, each with its
     /// games (after the search and filters).
-    fn groups<'a>(&self, state: &'a client::State, local: &'a local::LocalState) -> Vec<Group<'a>> {
+    pub(super) fn groups<'a>(&self, state: &'a client::State, local: &'a local::LocalState) -> Vec<Group<'a>> {
         let all = self.filtered_in(state, local, self.filter);
         let pick = |f: &dyn Fn(&Entry) -> bool| -> Vec<Entry<'a>> {
             let mut v: Vec<Entry<'a>> = all.iter().filter(|e| f(e)).map(|e| Entry { app_id: e.app_id, name: e.name, installed: e.installed, owned: e.owned }).collect();
@@ -414,6 +419,7 @@ impl Library {
             (Some(id), _) => self.game_page(id, ui, t, ctx),
             (None, Tab::Collections) => self.collections_page(ui, t, ctx),
             (None, Tab::News) => self.news_page(ui, t, ctx),
+            (None, Tab::Home) if self.on_client_home(t) => self.client_home(ui, t, ctx),
             (None, Tab::Home) => match self.view {
                 View::Home => self.home(ui, t, ctx),
                 View::Grid | View::List => self.all_games(ui, t, ctx),
@@ -454,7 +460,7 @@ impl Library {
         let r = small_box(ui, t, icons::SORT, t!("Sort"), false);
         egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.label(w::body_s(t, t!("Sort by"), t.text_dim));
-            w::segmented(ui, t, &mut self.sort, &[(Sort::Name, t!("Name")), (Sort::Recent, t!("Recent")), (Sort::Playtime, t!("Hours")), (Sort::Size, t!("Size"))]);
+            w::segmented(ui, t, &mut self.sort, &[(Sort::Name, t!("Name")), (Sort::Added, t!("Added")), (Sort::Recent, t!("Recent")), (Sort::Playtime, t!("Hours")), (Sort::Size, t!("Size"))]);
             ui.add_space(t.spacing.sm);
             let mut first = !self.installed_mixed;
             if w::check(ui, t, &mut first, w::body_s(t, t!("Installed games first"), t.text_dim)).changed() {
@@ -1431,7 +1437,7 @@ fn icon_stat_width(ui: &Ui, t: &Theme, label: &str, value: &str, bar: bool) -> f
 }
 
 /// When a game was last played: this PC's record, else the account's.
-fn last_played(state: &client::State, e: &Entry) -> Option<u64> {
+pub(super) fn last_played(state: &client::State, e: &Entry) -> Option<u64> {
     e.installed.and_then(|g| g.last_played).filter(|t| *t > 0).or_else(|| match state.player_games.get(&state.steam_id) {
         Some(Ok(list)) => list.iter().find(|g| g.app_id == e.app_id).and_then(|g| g.last_played),
         _ => None,
@@ -1439,7 +1445,7 @@ fn last_played(state: &client::State, e: &Entry) -> Option<u64> {
 }
 
 /// Minutes played: this PC's record, else the account's.
-fn minutes_played(state: &client::State, e: &Entry) -> Option<u64> {
+pub(super) fn minutes_played(state: &client::State, e: &Entry) -> Option<u64> {
     e.installed.and_then(|g| g.playtime_minutes).or_else(|| match state.player_games.get(&state.steam_id) {
         Some(Ok(list)) => list.iter().find(|g| g.app_id == e.app_id).map(|g| g.playtime_minutes),
         _ => None,
@@ -1460,7 +1466,7 @@ fn achievements(state: &client::State, id: AppId) -> Option<(u32, u32)> {
 }
 
 /// (year, month 1–12) of a time.
-fn month_of(unix: u64) -> (i64, u32) {
+pub(super) fn month_of(unix: u64) -> (i64, u32) {
     let days = (unix / 86_400) as i64;
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -1473,7 +1479,7 @@ fn month_of(unix: u64) -> (i64, u32) {
 }
 
 /// "October", or "October 2024" for an earlier year.
-fn month_label((year, month): (i64, u32)) -> String {
+pub(super) fn month_label((year, month): (i64, u32)) -> String {
     let names = [t!("January"), t!("February"), t!("March"), t!("April"), t!("May|month"), t!("June"), t!("July"), t!("August"), t!("September"), t!("October"), t!("November"), t!("December")];
     let name = names[(month.clamp(1, 12) - 1) as usize];
     if year == month_of(super::now()).0 { name.to_string() } else { format!("{name} {year}") }
