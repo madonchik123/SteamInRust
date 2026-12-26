@@ -3554,6 +3554,14 @@
 
 
 # --- Laid out like Steam ---
+"Add a Game" = "添加游戏"
+"Browse the store" = "浏览商店"
+"Downloading - {pct}%" = "正在下载 - {pct}%"
+"Downloads Paused - 1 Item Queued" = "下载已暂停 - 1 项排队中"
+"Downloads Paused - {n} Items Queued" = "下载已暂停 - {n} 项排队中"
+"1 Item Queued" = "1 项排队中"
+"{n} Items Queued" = "{n} 项排队中"
+"Manage Downloads" = "管理下载"
 "Date Added to Library" = "添加到库的日期"
 "Layout" = "布局"
 "Lay the whole app out like Steam, or keep SteamInRust's own layout for some parts. Colors stay the theme's." = "让整个应用采用 Steam 的布局，或在部分区域保留 SteamInRust 自己的布局。颜色仍由主题决定。"

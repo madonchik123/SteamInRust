@@ -3554,6 +3554,14 @@
 
 
 # --- Laid out like Steam ---
+"Add a Game" = "Adicionar jogo"
+"Browse the store" = "Explorar a loja"
+"Downloading - {pct}%" = "Baixando - {pct}%"
+"Downloads Paused - 1 Item Queued" = "Downloads pausados - 1 item na fila"
+"Downloads Paused - {n} Items Queued" = "Downloads pausados - {n} itens na fila"
+"1 Item Queued" = "1 item na fila"
+"{n} Items Queued" = "{n} itens na fila"
+"Manage Downloads" = "Gerenciar downloads"
 "Date Added to Library" = "Data de adição à biblioteca"
 "Layout" = "Layout"
 "Lay the whole app out like Steam, or keep SteamInRust's own layout for some parts. Colors stay the theme's." = "Organize todo o app como o Steam ou mantenha o layout próprio do SteamInRust em algumas partes. As cores continuam sendo as do tema."

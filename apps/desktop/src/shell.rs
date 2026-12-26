@@ -8,8 +8,11 @@ use client::Command;
 use egui::{Align, Align2, Layout, Margin, Rect, Sense, Stroke, Ui, vec2};
 use extensions::{Action, Env, Placement};
 use model::{Persona, PersonaState, art};
-use ui::theme::{NavPosition, SearchPlace};
+use ui::theme::{Area, NavPosition, SearchPlace};
 use ui::{Theme, icons, widgets as w};
+
+#[path = "shell_client.rs"]
+mod like_client;
 
 /// The main window, laid out by the theme ([`ui::theme::Layout`]): the top
 /// bar (sections, friends, notifications, account, window buttons), the
@@ -19,29 +22,32 @@ use ui::{Theme, icons, widgets as w};
 pub fn show(app: &mut SteamApp, ui: &mut Ui, actions: &mut Vec<Action>) {
     let t = app.prefs.theme.clone();
     let lay = t.layout.clone();
+    // The header and the bottom bar can be laid out like the official client's.
+    let (client_header, client_footer) = (t.is_client(Area::Header), t.is_client(Area::Footer));
 
     egui::Panel::top("topbar")
-        .exact_size(lay.top_bar_height)
+        .exact_size(if client_header { like_client::header_height(app, &t) } else { lay.top_bar_height })
         .resizable(false)
         .frame(egui::Frame::new())
         .show(ui, |ui| {
             bar_background(ui, &t, &t.components.top_bar, false);
-            top_bar(app, ui, &t, actions)
+            if client_header { like_client::header(app, ui, &t, actions) } else { top_bar(app, ui, &t, actions) }
         });
 
-    if lay.status_bar {
+    if lay.status_bar || client_footer {
         let c = &t.components.status_bar;
         egui::Panel::bottom("statusbar")
-            .exact_size(lay.status_bar_height)
+            .exact_size(footer_height(&t))
             .resizable(false)
             .frame(egui::Frame::new().inner_margin(Margin::symmetric(t.padding_of(c).x as i8, 0)))
             .show(ui, |ui| {
                 bar_background(ui, &t, c, true);
-                status_bar(app, ui, &t)
+                if client_footer { like_client::footer(app, ui, &t, actions) } else { status_bar(app, ui, &t) }
             });
     }
 
-    if lay.nav == NavPosition::Left {
+    // The client's header always has the sections itself.
+    if lay.nav == NavPosition::Left && !client_header {
         egui::Panel::left("nav")
             .exact_size(lay.nav_width)
             .resizable(false)
@@ -49,7 +55,7 @@ pub fn show(app: &mut SteamApp, ui: &mut Ui, actions: &mut Vec<Action>) {
             .show(ui, |ui| nav_column(app, ui, &t, actions));
     }
 
-    if lay.page_bar {
+    if lay.page_bar && (!client_header || like_client::wants_page_bar(app, &t)) {
         let c = &t.components.page_bar;
         egui::Panel::top("pagebar")
             .exact_size(lay.page_bar_height)
@@ -84,6 +90,15 @@ pub fn show(app: &mut SteamApp, ui: &mut Ui, actions: &mut Vec<Action>) {
             w::empty(ui, &t, icons::WARNING, "Page not found", &page);
         }
     });
+}
+
+/// How tall the bar at the bottom is (0 without one).
+fn footer_height(t: &Theme) -> f32 {
+    match (t.is_client(Area::Footer), t.layout.status_bar) {
+        (true, _) => like_client::footer_height(t),
+        (false, true) => t.layout.status_bar_height,
+        (false, false) => 0.0,
+    }
 }
 
 /// A bar's fill from its component style, with its `border` color as a
@@ -780,13 +795,18 @@ fn notification_category(kind: i32) -> &'static str {
 /// The bell: Steam notifications with an unread badge (Figma
 /// "notifications" `766:10159`).
 fn notifications_button(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>) {
-    let Some(mut data) = app.state.notifications.clone() else { return };
-    data.items.sort_by_key(|n| std::cmp::Reverse(n.time));
+    let Some(data) = app.state.notifications.clone() else { return };
     let waiting = data.pending_gifts + data.pending_friends + data.confirmations;
     let chat_unread = app.state.total_unread() as u32;
     let badge = (data.unread + waiting + chat_unread) as usize;
     let r = w::bar_button(ui, t, icons::BELL, t!("Notifications"), false, badge);
-    egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(t.dense(338.0)).show(|ui| {
+    notifications_popup(app, t, actions, data, &r);
+}
+
+/// The list the bell opens, under its button `r`.
+fn notifications_popup(app: &mut SteamApp, t: &Theme, actions: &mut Vec<Action>, mut data: model::Notifications, r: &egui::Response) {
+    data.items.sort_by_key(|n| std::cmp::Reverse(n.time));
+    egui::Popup::from_toggle_button_response(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(t.dense(338.0)).show(|ui| {
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
             let pad = t.spacing.md + t.spacing.sm;
             egui::Frame::new().inner_margin(egui::Margin::same((pad - t.padding_of(&t.components.menu).x).max(0.0) as i8)).show(ui, |ui| {
@@ -1453,7 +1473,8 @@ pub fn toasts(app: &mut SteamApp, ctx: &egui::Context) {
             });
         });
     } else {
-        let above = if t.layout.status_bar { t.layout.status_bar_height + 14.0 } else { 20.0 };
+        let footer = footer_height(&t);
+        let above = if footer > 0.0 { footer + 14.0 } else { 20.0 };
         egui::Area::new(egui::Id::unique("toasts"))
             .anchor(Align2::RIGHT_BOTTOM, vec2(-20.0, -above))
             .order(egui::Order::Foreground)
