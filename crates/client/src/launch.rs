@@ -757,6 +757,12 @@ pub fn swap_begin(token: &str, dll: &Path, _is64: bool, _account_id: u32) -> Res
 
 #[cfg(not(target_os = "macos"))]
 pub fn swap_begin(token: &str, dll: &Path, is64: bool, account_id: u32) -> Result<(), String> {
+    // The game checks that the process we put in `pid` runs. Not fatal: some
+    // games start without that answer.
+    #[cfg(windows)]
+    if let Err(e) = crate::process_access::let_games_see_us() {
+        tracing::warn!("games may say Steam isn't running: {e}");
+    }
     let mut swap = SWAP.lock().unwrap();
     let state = swap.get_or_insert_with(|| Swap {
         saved: Saved {
