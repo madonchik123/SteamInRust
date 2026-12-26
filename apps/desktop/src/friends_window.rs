@@ -110,6 +110,8 @@ pub struct FriendsWindow {
     wide: bool,
     /// Bring the window to the front next frame.
     focus: bool,
+    /// Previous frame's `open` state, to send `Visible` only on transitions.
+    prev_open: bool,
     /// The "New group chat" dialog, while open.
     new_group: Option<NewGroup>,
 }
@@ -217,11 +219,16 @@ const PANE_WIDTH: f32 = 560.0;
 
 pub fn show(app: &mut SteamApp, ctx: &egui::Context, actions: &mut Vec<Action>) {
     pending(app);
-    if !app.friends_window.open {
-        return;
-    }
+    let open = app.friends_window.open;
     let t = app.prefs.theme.clone();
     let id = egui::ViewportId::from_hash_of("friends-window");
+    let exists = ctx.input(|i| i.raw.viewports.contains_key(&id));
+    // Keep the viewport alive hidden (like tray.rs) so Tray > Friends works
+    // while the main window is hidden without hitting eframe 0.37's
+    // hidden-root immediate-viewport panic (#288).
+    if !open && !exists && app.hidden {
+        return;
+    }
     let list_w = t.layout.friends_width;
     let pane_w = t.dense(PANE_WIDTH);
     let has_pane = app.friends_window.convs.open.is_some();
@@ -233,6 +240,7 @@ pub fn show(app: &mut SteamApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
         .with_inner_size(size_flag().unwrap_or([width, 720.0]))
         .with_min_inner_size([if has_pane { list_w + t.dense(360.0) } else { list_w }, 420.0])
         .with_decorations(crate::chrome::system_frame())
+        .with_visible(open && !crate::app::offscreen())
         .with_icon(crate::window_icon::icon_data(app.prefs.tray_icon, 64));
     // A preview copy keeps it off the screen too, beside the main window.
     if crate::app::offscreen() {
@@ -240,13 +248,27 @@ pub fn show(app: &mut SteamApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
         // for a moment before it moves; it's shown once it's off the screen.
         builder = builder.with_position([crate::app::OFFSCREEN_POS[0] + 4000.0, crate::app::OFFSCREEN_POS[1]]).with_visible(false);
     }
-    if !app.can_open_window(ctx, id) {
+    if open && !app.can_open_window(ctx, id) {
         return;
     }
-    if std::mem::take(&mut app.friends_window.focus) && !crate::app::offscreen() {
+    if exists && open != app.friends_window.prev_open && !crate::app::offscreen() {
+        ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Visible(open));
+    }
+    app.friends_window.prev_open = open;
+    if open && std::mem::take(&mut app.friends_window.focus) && !crate::app::offscreen() {
         ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
     }
     ctx.show_viewport_immediate(id, builder, |ui, _| {
+        if ui.input(|i| i.viewport().close_requested()) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            app.friends_window.open = false;
+            app.friends_window.prev_open = false;
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            return;
+        }
+        if !app.friends_window.open {
+            return;
+        }
         if crate::app::offscreen() {
             match ui.input(|i| i.viewport().outer_rect) {
                 Some(r) if r.right() < -1000.0 => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(true)),
@@ -255,9 +277,6 @@ pub fn show(app: &mut SteamApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
                     ui.ctx().request_repaint();
                 }
             }
-        }
-        if ui.input(|i| i.viewport().close_requested()) {
-            app.friends_window.open = false;
         }
         let side = t.layout.friends_side;
         // With the list on the right, the window grows (and shrinks) on its
