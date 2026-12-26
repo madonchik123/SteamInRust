@@ -98,6 +98,8 @@ pub struct Prefs {
     /// The look before the current theme was picked, to go back to it from
     /// Settings → Appearance.
     pub previous_skin: Option<ui::ThemeChoice>,
+    /// Moved to the Steam-like look once (see [`Prefs::start_client_look`]).
+    pub client_look_started: bool,
     /// The in-game FPS counter's corner (or off).
     pub fps_corner: crate::builtin::settings::FpsCorner,
 }
@@ -143,6 +145,17 @@ impl Prefs {
             self.new_look_offered = true;
         }
         self.theme = ui::themes::resolve(&self.skin);
+    }
+
+    /// The first start with the Steam-like look: switch to it once, and
+    /// remember the look there was, with the user's own colors, so one click
+    /// in Settings → Appearance brings it back. Never again after that.
+    pub fn start_client_look(&mut self) {
+        if std::mem::replace(&mut self.client_look_started, true) {
+            return;
+        }
+        self.new_look_offered = true;
+        self.pick_skin(ui::ThemeChoice { id: ui::themes::CLIENT_ID.into(), ..Default::default() });
     }
 
     /// Use a look. Going to another theme remembers the one before.
@@ -215,6 +228,7 @@ impl Default for Prefs {
             show_in_dock: true,
             new_look_offered: false,
             previous_skin: None,
+            client_look_started: false,
             fps_corner: Default::default(),
         }
     }
@@ -347,6 +361,7 @@ impl SteamApp {
         ui::themes::set_user_dir(client::store::config_dir().join("themes"));
         // Settings from before theme packages: the matching package.
         prefs.settle_theme();
+        prefs.start_client_look();
         // `--lang=en` / `--lang=ru` overrides the saved choice (screenshots, testing).
         let lang_flag = std::env::args().find_map(|a| a.strip_prefix("--lang=").map(String::from));
         // The language picked in setup counts until one is chosen in the app.
@@ -1845,6 +1860,21 @@ mod prefs_tests {
         answered.settle_theme();
         assert!(!answered.wants_new_look_offer());
         assert_eq!(answered.theme.id, "aurora");
+        // The Steam-like look starts once and remembers what was there.
+        let mut moved: Prefs = ron::from_str(&text).unwrap();
+        moved.settle_theme();
+        moved.start_client_look();
+        assert_eq!(moved.theme.id, ui::themes::CLIENT_ID);
+        assert_eq!(moved.previous_skin.as_ref(), Some(&choice), "the old look with its own colors");
+        assert!(!moved.wants_new_look_offer());
+        // Going back brings all of it, also after a restart, and it stays.
+        let mut moved: Prefs = ron::from_str(&ron::ser::to_string(&moved).unwrap()).unwrap();
+        moved.settle_theme();
+        moved.pick_skin(moved.previous_skin.clone().unwrap());
+        moved.start_client_look();
+        assert_eq!(moved.skin, choice);
+        assert_eq!(moved.theme.accent, Color32::from_rgb(200, 10, 10));
+        assert_eq!(moved.previous_skin.as_ref().map(|p| p.id.as_str()), Some(ui::themes::CLIENT_ID));
         // A saved choice comes back as it was.
         let back: Prefs = ron::from_str(&ron::ser::to_string(&prefs).unwrap()).unwrap();
         assert_eq!(back.skin, prefs.skin);
