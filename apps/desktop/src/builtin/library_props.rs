@@ -153,7 +153,7 @@ impl Library {
                         PropTab::Updates => self.tab_updates(ui, t, ctx, app_id, installed.as_ref(), owned.as_ref()),
                         PropTab::Files => self.tab_files(ui, t, ctx, app_id, installed.as_ref()),
                         PropTab::Betas => self.tab_betas(ui, t, ctx, app_id, installed.as_ref(), owned.as_ref()),
-                        PropTab::Controller => self.tab_controller(ui, t, app_id),
+                        PropTab::Controller => self.tab_controller(ui, t, ctx, app_id),
                         PropTab::Dlc => self.tab_dlc(ui, t, ctx, app_id, installed.as_ref(), owned.as_ref()),
                         PropTab::Workshop => self.tab_workshop(ui, t, ctx, app_id, installed.as_ref()),
                         PropTab::Privacy => self.tab_privacy(ui, t, app_id),
@@ -654,13 +654,17 @@ impl Library {
         });
     }
 
-    fn tab_controller(&mut self, ui: &mut Ui, t: &Theme, app: AppId) {
+    fn tab_controller(&mut self, ui: &mut Ui, t: &Theme, ctx: &Ctx, app: AppId) {
         let s = self.settings_mut(app);
+        let before = s.controller;
         section(ui, t, t!("Steam Input"), t!("Override controller handling for this game."), |ui| {
             for (v, l) in [(0u8, t!("Use the default settings")), (1, t!("Enable Steam Input")), (2, t!("Disable Steam Input"))] {
                 w::radio_value(ui, t, &mut s.controller, v, l);
             }
         });
+        if s.controller != before {
+            self.send_steam_input_settings(ctx);
+        }
     }
 
     fn tab_workshop(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, app: AppId, installed: Option<&InstalledGame>) {
