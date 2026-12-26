@@ -283,7 +283,8 @@ pub(crate) fn name(id: &str, title: &str) -> String {
 /// pages: the panel, the section boxes, rows, insets and buttons. `None`
 /// for no theme (or one we don't know), so the app's look stays.
 pub(crate) fn themed(t: &Theme, id: &str) -> Option<Theme> {
-    if id.is_empty() {
+    let client = t.is_client(ui::theme::Area::Profile);
+    if id.is_empty() && !client {
         return None;
     }
     let s = get(id)?;
@@ -297,6 +298,15 @@ pub(crate) fn themed(t: &Theme, id: &str) -> Option<Theme> {
     c.profile_box.normal.fill = Some(Fill::Linear { linear: [hex(half(s.header_left)), hex(half(s.header))], horizontal: true, end: 1.0 });
     let button = over(panel, s.button);
     let hover = over(panel, s.button_hover);
+    if client {
+        // Laid out like Steam's page: the title bars take the theme's two
+        // colors as they are, everything below stays see-through black.
+        c.profile_box.selected.fill = Some(Fill::Linear { linear: [ColorRef(ui::theme::to_hex(s.header_left)), ColorRef(ui::theme::to_hex(s.header))], horizontal: true, end: 1.0 });
+        c.button_secondary.normal.fill = Some(Fill::Color(hex(button)));
+        c.button_secondary.hover.fill = Some(Fill::Color(hex(hover)));
+        c.button_secondary.normal.border = Some(hex(over(panel, s.outline)));
+        return Some(th);
+    }
     for comp in [&mut c.profile_inset, &mut c.profile_row] {
         comp.normal.fill = Some(Fill::Color(hex(button.gamma_multiply(0.45))));
     }
