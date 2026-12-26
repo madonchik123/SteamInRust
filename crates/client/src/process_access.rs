@@ -119,6 +119,21 @@ fn token_sid(class: TOKEN_INFORMATION_CLASS) -> Result<TokenSid, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::Security::{AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_DEBUG_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES};
+
+    /// GitHub's Windows runners have the debug privilege on, which opens any
+    /// process whatever its access list says. Players don't have it.
+    fn drop_debug_privilege() {
+        unsafe {
+            let mut token: HANDLE = std::ptr::null_mut();
+            assert_ne!(OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token), 0);
+            let mut off = TOKEN_PRIVILEGES { PrivilegeCount: 1, Privileges: [LUID_AND_ATTRIBUTES::default()] };
+            assert_ne!(LookupPrivilegeValueW(std::ptr::null(), SE_DEBUG_NAME, &mut off.Privileges[0].Luid), 0);
+            // Attributes 0 turns it off; not having it at all is fine too.
+            assert_ne!(AdjustTokenPrivileges(token, 0, &off, 0, std::ptr::null_mut(), std::ptr::null_mut()), 0);
+            CloseHandle(token);
+        }
+    }
 
     /// Leave the user only what an elevated starter leaves: "is it there?",
     /// not the `PROCESS_QUERY_INFORMATION` that `steam_api` asks for.
@@ -142,6 +157,7 @@ mod tests {
     /// shell had started SteamInRust.
     #[test]
     fn games_can_see_us_after_an_elevated_program_started_us() {
+        drop_debug_privilege();
         close_to_the_user();
         assert!(!visible(), "the test couldn't close the process");
         let_games_see_us().unwrap();
