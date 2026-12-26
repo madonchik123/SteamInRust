@@ -5,8 +5,8 @@ fonts, pictures, icons, the look of every button, tab, menu and card, and
 parts of the layout (where the navigation sits, which side the friends list
 is on, how dense things are). This page is everything you need to make one.
 
-The two built-in themes are made the same way, and are good to read next to
-this page:
+The built-in themes are made the same way, and these are good to read next
+to this page:
 
 - [`crates/ui/themes/steaminrust/theme.toml`](../crates/ui/themes/steaminrust/theme.toml)
   is **SteamInRust**, the default. It's written out in full: every other
@@ -14,6 +14,9 @@ this page:
 - [`crates/ui/themes/classic/theme.toml`](../crates/ui/themes/classic/theme.toml)
   is **Classic**, the app's look before the redesign. Aurora, Blue, OLED and
   Daylight (in the same folder) are Classic in other colors.
+- [`crates/ui/themes/client/theme.toml`](../crates/ui/themes/client/theme.toml)
+  is **Steam-like**, laid out and colored like the official desktop client
+  (see [`[layout.areas]`](#layoutareas-laid-out-like-the-official-client)).
 
 A small working example is in [`docs/examples/minimal-theme`](examples/minimal-theme).
 
@@ -86,7 +89,7 @@ accent = "#FF7A45"
 ```
 
 `extends` takes a built-in theme's id: `steaminrust` (the default),
-`classic`, `aurora`, `blue`, `oled` or `daylight`.
+`client`, `classic`, `aurora`, `blue`, `oled` or `daylight`.
 
 A theme written for a newer `format` than the app knows still loads, with a
 warning; fields the app doesn't know are skipped.
@@ -157,6 +160,7 @@ store = { linear = ["#2A475E", "#1B2838"], end = 0.8 }
 library = { radial = ["#3D4450", "#23262E"], center = [40, 40], end = 0.8 }
 community = { image = "images/community.jpg", fit = "cover", tint = "#0E141B99" }
 profile = "bg"
+downloads = "bg"                                              # only where downloads are laid out like the client
 ```
 
 Each is a **fill**, which can be:
@@ -317,6 +321,26 @@ use area):
 | `corners` | `"rounded"`, `"square"` | `"rounded"` | square ignores every radius |
 | `scale` | a number, 0.5 to 2 | `1` | the whole app's size for this theme, times the user's own zoom (the default theme uses 0.85: its design is drawn large) |
 
+### `[layout.areas]`: laid out like the official client
+
+Seven parts of the app can be laid out in two ways: SteamInRust's own
+(`"app"`, the default) or like the official desktop client (`"client"`).
+
+```toml
+[layout.areas]
+header = "client"      # menus, sections, notifications and account at the top
+footer = "client"      # Add a Game, downloads and Friends & Chat at the bottom
+library = "client"     # the game list and the library's home page
+downloads = "client"
+store = "client"       # the menu bar and the front page
+profile = "client"
+settings = "client"
+```
+
+Colors, backgrounds and widget styles still come from the theme, so a theme
+of your own can use either layout. The user can switch each area in
+Settings → Appearance → Layout; that choice goes on top of the theme.
+
 ### `[components.*]`: the look of each widget
 
 Every shared widget has a style. All fields are optional:
@@ -422,6 +446,10 @@ then `pressed` while clicked and `disabled` when it can't be used.
 - A new built-in theme is a folder under `crates/ui/themes/` added to
   `BUILTINS` in `themes.rs`. The tests check every built-in loads without
   problems, survives being written out and read back, and draws the gallery.
+- Code that lays a page out like the official client asks
+  `t.is_client(ui::theme::Area::…)` and measures in the client's own pixels
+  with `t.px(n)`. The shared pieces are in `apps/desktop/src/client_look.rs`,
+  the pages in the `*_client.rs` files.
 - A new field needs a default in the default theme's file (or a `Default`)
   so older themes keep loading; raise `FORMAT` when a change means older
   apps would draw a theme wrongly.

@@ -250,7 +250,7 @@ pub fn component_frame(t: &Theme, c: &Component) -> Frame {
 }
 
 /// Paint the theme's background for an area of the app (`"store"`,
-/// `"library"`, `"community"`, `"profile"`, anything else for plain pages).
+/// `"library"`, `"community"`, `"profile"`, `"downloads"`, anything else for plain pages).
 pub fn paint_background(ui: &Ui, t: &Theme, rect: Rect, area: &str) {
     let b = &t.backgrounds;
     let fill = match area {
@@ -258,6 +258,7 @@ pub fn paint_background(ui: &Ui, t: &Theme, rect: Rect, area: &str) {
         "library" => &b.library,
         "community" => &b.community,
         "profile" => &b.profile,
+        "downloads" => b.downloads.as_ref().unwrap_or(&b.page),
         _ => &b.page,
     };
     paint_fill(ui, t, rect, CornerRadius::ZERO, &t.fill(fill));
@@ -484,11 +485,39 @@ pub fn paint_cover_first(ui: &Ui, rect: Rect, urls: &[&str], radius: CornerRadiu
     false
 }
 
+/// `url` repeated over `rect` from the middle of its top edge (CSS `repeat
+/// center top`): the shapes for the part in `seen`, none until it loads.
+pub fn tiled(ui: &Ui, rect: Rect, seen: Rect, url: &str) -> Vec<egui::Shape> {
+    let Some(tex) = load(ui, url, Vec2::splat(2048.0), false).1 else { return Vec::new() };
+    let tile = tex.size;
+    let part = rect.intersect(seen);
+    if tile.min_elem() < 8.0 || !part.is_positive() {
+        return Vec::new();
+    }
+    let origin = pos2(rect.center().x - tile.x / 2.0, rect.top());
+    let first = |start: f32, origin: f32, size: f32| origin + ((start - origin) / size).floor() * size;
+    let mut out = Vec::new();
+    let mut y = first(part.top(), origin.y, tile.y);
+    while y < part.bottom() {
+        let mut x = first(part.left(), origin.x, tile.x);
+        while x < part.right() {
+            let whole = Rect::from_min_size(pos2(x, y), tile);
+            let r = whole.intersect(rect);
+            // Cut at the edges, not squeezed.
+            let uv = Rect::from_min_max(((r.min - whole.min) / tile).to_pos2(), ((r.max - whole.min) / tile).to_pos2());
+            out.push(egui::Shape::image(tex.id, r, uv, Color32::WHITE));
+            x += tile.x;
+        }
+        y += tile.y;
+    }
+    out
+}
+
 /// Draw a game card's primary image (`cover_url`) or fallback (`header_url`).
 /// If the loaded image has a very different aspect ratio from `rect` (e.g. a
 /// landscape store header inside a portrait 2:3 cover card), draw it contained
 /// over `t.raised` instead of zooming in and cropping both sides (#241).
-fn paint_tile_art(ui: &Ui, t: &Theme, rect: Rect, primary: &str, fallback: &str, radius: CornerRadius) -> bool {
+pub fn paint_tile_art(ui: &Ui, t: &Theme, rect: Rect, primary: &str, fallback: &str, radius: CornerRadius) -> bool {
     for (i, url) in [primary, fallback].iter().enumerate() {
         if url.is_empty() {
             continue;
