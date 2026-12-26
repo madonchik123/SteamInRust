@@ -2404,7 +2404,7 @@ mod installed_first_tests {
     use super::*;
 
     fn game(app_id: AppId) -> InstalledGame {
-        InstalledGame { app_id, name: String::new(), install_dir: Default::default(), library: Default::default(), size_on_disk: 0, last_updated: None, last_update_bytes: None, last_played: None, playtime_minutes: None, state: model::InstallState::Installed }
+        InstalledGame { app_id, name: String::new(), install_dir: Default::default(), library: Default::default(), size_on_disk: 0, last_updated: None, last_update_bytes: None, update_at: None, update_bytes: None, last_played: None, playtime_minutes: None, state: model::InstallState::Installed }
     }
 
     #[test]
@@ -2442,7 +2442,7 @@ mod recent_tests {
 
     #[test]
     fn the_newest_of_every_source_counts() {
-        let game = |app_id, last_played| InstalledGame { app_id, name: String::new(), install_dir: Default::default(), library: Default::default(), size_on_disk: 0, last_updated: None, last_update_bytes: None, last_played, playtime_minutes: None, state: model::InstallState::Installed };
+        let game = |app_id, last_played| InstalledGame { app_id, name: String::new(), install_dir: Default::default(), library: Default::default(), size_on_disk: 0, last_updated: None, last_update_bytes: None, update_at: None, update_bytes: None, last_played, playtime_minutes: None, state: model::InstallState::Installed };
         let account = |app_id, last_played| model::PlayerGame { app_id, name: String::new(), playtime_minutes: 0, playtime_2weeks: 0, last_played, icon: None };
         let games = [game(1, Some(50)), game(2, Some(10)), game(3, None), game(4, None), game(5, Some(20))];
         // 2 was played on another PC since, 3 just now, 4 never.

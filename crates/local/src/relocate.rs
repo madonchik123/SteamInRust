@@ -966,7 +966,7 @@ mod tests {
             last_played: None,
             playtime_minutes: None,
             state: InstallState::Installed,
-            last_update_bytes: None,
+            last_update_bytes: None, update_at: None, update_bytes: None,
         };
         Fake { base, from, to, game, _turn }
     }

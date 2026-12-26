@@ -17,9 +17,11 @@ type Result<T> = std::result::Result<T, Error>;
 /// App types shown in the library.
 const LIBRARY_TYPES: &[&str] = &["game", "demo", "application", "tool", "music", "video", "dlc"];
 
-pub async fn resolve(conn: &Connection, licenses: &[(u32, u64)]) -> Result<Vec<OwnedApp>> {
+/// The library behind these licenses (package, access token). `dates`: when
+/// each package came to the account.
+pub async fn resolve(conn: &Connection, licenses: &[(u32, u64)], dates: &HashMap<u32, u64>) -> Result<Vec<OwnedApp>> {
     let started = std::time::Instant::now();
-    let (app_ids, master_subs, everyone) = package_apps(conn, licenses).await?;
+    let (app_ids, master_subs, everyone, added) = package_apps(conn, licenses, dates).await?;
     tracing::info!("{} licenses -> {} app ids", licenses.len(), app_ids.len());
     let ids: Vec<AppId> = app_ids.into_iter().collect();
     let tokens = app_tokens(conn, &ids).await?;
@@ -28,6 +30,7 @@ pub async fn resolve(conn: &Connection, licenses: &[(u32, u64)]) -> Result<Vec<O
     for a in &mut apps {
         a.master_sub = master_subs.get(&a.app_id).copied().unwrap_or(0);
         a.everyone = everyone.contains(&a.app_id);
+        a.added = added.get(&a.app_id).copied().unwrap_or(0);
     }
     apps.sort_by_key(|a| a.name.to_lowercase());
     tracing::info!("library: {} apps in {:.1} s", apps.len(), started.elapsed().as_secs_f32());
@@ -56,9 +59,10 @@ async fn product_info(
 const EVERYONE_PACKAGE: u32 = 0;
 
 /// The apps in these licenses, which of them come with a subscription
-/// (like EA Play), by the subscription's app, and which come only from the
-/// package every account has.
-async fn package_apps(conn: &Connection, licenses: &[(u32, u64)]) -> Result<(BTreeSet<AppId>, HashMap<AppId, u32>, BTreeSet<AppId>)> {
+/// (like EA Play), by the subscription's app, which come only from the
+/// package every account has, and when each came to the account.
+#[allow(clippy::type_complexity)]
+async fn package_apps(conn: &Connection, licenses: &[(u32, u64)], dates: &HashMap<u32, u64>) -> Result<(BTreeSet<AppId>, HashMap<AppId, u32>, BTreeSet<AppId>, HashMap<AppId, u64>)> {
     let mut out = BTreeSet::new();
     let mut subs = HashMap::new();
     let mut by_package: Vec<(u32, Vec<AppId>)> = Vec::new();
@@ -116,9 +120,21 @@ async fn package_apps(conn: &Connection, licenses: &[(u32, u64)]) -> Result<(BTr
     if !unread.is_empty() {
         // Better a free demo too many than a bought game hidden.
         tracing::warn!("{} package(s) still without details ({:?}): not hiding the apps every account has", unread.len(), &unread[..unread.len().min(10)]);
-        return Ok((out, subs, BTreeSet::new()));
+        return Ok((out, subs, BTreeSet::new(), added_dates(&by_package, dates)));
     }
-    Ok((out, subs, everyone_only(&by_package)))
+    Ok((out, subs, everyone_only(&by_package), added_dates(&by_package, dates)))
+}
+
+/// When each app came to the account: with the first package that has it.
+fn added_dates(by_package: &[(u32, Vec<AppId>)], dates: &HashMap<u32, u64>) -> HashMap<AppId, u64> {
+    let mut out: HashMap<AppId, u64> = HashMap::new();
+    for (package, ids) in by_package.iter().filter(|(p, _)| *p != EVERYONE_PACKAGE) {
+        let Some(&at) = dates.get(package).filter(|d| **d > 0) else { continue };
+        for id in ids {
+            out.entry(*id).and_modify(|d| *d = at.min(*d)).or_insert(at);
+        }
+    }
+    out
 }
 
 /// Apps that only the package every account has gives.
@@ -378,6 +394,7 @@ fn parse_app(id: AppId, text: &str) -> Option<OwnedApp> {
             .unwrap_or(0),
         master_sub: 0,
         everyone: false,
+        added: 0,
         os_list: common.str("oslist").unwrap_or_default().to_string(),
     })
 }
@@ -533,6 +550,10 @@ mod tests {
             model::art::remember(3891560, p);
         }
         assert!(model::art::header(3891560).ends_with("/store_item_assets/steam/apps/3891560/3833/header.jpg"));
+        // The newest ones name the cover differently.
+        model::art::remember(3891561, "8968/library_capsule.jpg");
+        assert!(model::art::capsule(3891561).ends_with("/store_item_assets/steam/apps/3891561/8968/library_capsule.jpg"));
+        assert!(model::art::capsule(3891560).ends_with("/3891560/ac2f/library_600x900.jpg"));
         // Old-style apps keep the classic address.
         assert!(model::art::logo(3891560).ends_with("/steam/apps/3891560/logo.png"));
     }
@@ -620,5 +641,16 @@ mod everyone_tests {
         let by_package = vec![(0, vec![570, 219, 730]), (54029, vec![730]), (412454, vec![1174180])];
         let only = everyone_only(&by_package);
         assert_eq!(only.into_iter().collect::<Vec<_>>(), vec![219, 570]);
+    }
+
+    #[test]
+    fn apps_are_dated_by_the_first_package_that_brought_them() {
+        let by_package = vec![(0, vec![570, 730]), (10, vec![730, 440]), (20, vec![440, 620]), (30, vec![400])];
+        let dates = HashMap::from([(0, 5), (10, 200), (20, 100)]);
+        let added = added_dates(&by_package, &dates);
+        assert_eq!(added.get(&440), Some(&100), "the earlier of its two packages");
+        assert_eq!(added.get(&730), Some(&200), "not the package every account has");
+        assert_eq!(added.get(&570), None);
+        assert_eq!(added.get(&400), None, "a package without a date");
     }
 }

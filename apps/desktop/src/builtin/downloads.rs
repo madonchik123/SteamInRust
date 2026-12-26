@@ -1003,7 +1003,7 @@ mod tests {
         let theme = Theme::default();
         let game = model::InstalledGame {
             app_id: 1, name: "Installed game".into(), install_dir: "game".into(), library: "library".into(),
-            size_on_disk: 100, last_updated: None, last_update_bytes: None, last_played: None, playtime_minutes: None,
+            size_on_disk: 100, last_updated: None, last_update_bytes: None, update_at: None, update_bytes: None, last_played: None, playtime_minutes: None,
             state: InstallState::UpdateRequired,
         };
         let local = local::LocalState { games: vec![game], ..Default::default() };

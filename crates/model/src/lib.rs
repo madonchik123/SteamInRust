@@ -20,6 +20,12 @@ pub struct InstalledGame {
     /// Bytes downloaded by the last update (from Steam's appmanifest).
     #[serde(default)]
     pub last_update_bytes: Option<u64>,
+    /// When the waiting update is due (Unix seconds) and how much it
+    /// downloads, from Steam's appmanifest.
+    #[serde(default)]
+    pub update_at: Option<u64>,
+    #[serde(default)]
+    pub update_bytes: Option<u64>,
     /// Unix seconds, from the account's localconfig.
     pub last_played: Option<u64>,
     /// Total minutes played, from the account's localconfig.
@@ -138,6 +144,9 @@ pub struct OwnedApp {
     /// the library, tools aside.
     #[serde(default)]
     pub everyone: bool,
+    /// When it came to the account (Unix seconds, 0 = not known).
+    #[serde(default)]
+    pub added: u64,
     /// Systems the game runs on (`common/oslist`, e.g. "windows,macos");
     /// empty when app info doesn't say.
     #[serde(default)]
@@ -2759,10 +2768,13 @@ pub mod art {
         }
     }
 
+    fn known(id: AppId, file: &str) -> Option<String> {
+        PATHS.read().ok()?.as_ref()?.get(&(id, file.to_string())).cloned()
+    }
+
     /// The newer address when app info gave one, else the classic one.
     fn url(id: AppId, file: &str) -> String {
-        let known = PATHS.read().ok().and_then(|m| m.as_ref()?.get(&(id, file.to_string())).cloned());
-        match known {
+        match known(id, file) {
             Some(path) => format!("{ASSETS}/{id}/{path}"),
             None => format!("{CDN}/{id}/{file}"),
         }
@@ -2772,7 +2784,9 @@ pub mod art {
         url(id, "header.jpg")
     }
     pub fn capsule(id: AppId) -> String {
-        url(id, "library_600x900.jpg")
+        // The newest games' covers have another name.
+        let file = if known(id, "library_600x900.jpg").is_none() && known(id, "library_capsule.jpg").is_some() { "library_capsule.jpg" } else { "library_600x900.jpg" };
+        url(id, file)
     }
     pub fn hero(id: AppId) -> String {
         url(id, "library_hero.jpg")

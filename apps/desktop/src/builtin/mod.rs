@@ -190,6 +190,8 @@ mod everyone_tests {
             size_on_disk: 0,
             last_updated: None,
             last_update_bytes: None,
+            update_at: None,
+            update_bytes: None,
             last_played: None,
             playtime_minutes: None,
             state: model::InstallState::Installed,
