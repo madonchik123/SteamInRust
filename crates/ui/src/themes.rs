@@ -30,11 +30,6 @@ struct Builtin {
 const BUILTINS: &[Builtin] = &[
     Builtin { id: "steaminrust", files: &[("theme.toml", include_bytes!("../themes/steaminrust/theme.toml"))] },
     Builtin { id: CLIENT_ID, files: &[("theme.toml", include_bytes!("../themes/client/theme.toml"))] },
-    Builtin { id: "classic", files: &[("theme.toml", include_bytes!("../themes/classic/theme.toml"))] },
-    Builtin { id: "aurora", files: &[("theme.toml", include_bytes!("../themes/aurora/theme.toml"))] },
-    Builtin { id: "blue", files: &[("theme.toml", include_bytes!("../themes/blue/theme.toml"))] },
-    Builtin { id: "oled", files: &[("theme.toml", include_bytes!("../themes/oled/theme.toml"))] },
-    Builtin { id: "daylight", files: &[("theme.toml", include_bytes!("../themes/daylight/theme.toml"))] },
 ];
 
 /// The largest `theme.toml` and the largest other file a package may have.
@@ -333,11 +328,7 @@ impl LegacyTheme {
     /// The theme package that matches, keeping the user's changes.
     pub fn to_choice(&self) -> ThemeChoice {
         let id = match self.name.as_str() {
-            "Midnight" => "classic",
-            "Aurora" => "aurora",
-            "Classic" => "blue",
-            "OLED" => "oled",
-            "Daylight" => "daylight",
+            "SteamInRust" | "Midnight" | "Aurora" | "Classic" | "OLED" | "Daylight" => DEFAULT_ID,
             _ => DEFAULT_ID,
         };
         let mut t = resolve(&ThemeChoice { id: id.into(), ..Default::default() });
@@ -467,8 +458,8 @@ mod tests {
 
     #[test]
     fn a_theme_can_extend_a_builtin() {
-        let t = parse("format = 1\nid = \"mine\"\nname = \"Mine\"\nextends = \"classic\"\n[tokens]\nbg = \"#000000\"\n").unwrap();
-        let c = builtin("classic").unwrap();
+        let t = parse("format = 1\nid = \"mine\"\nname = \"Mine\"\nextends = \"client\"\n[tokens]\nbg = \"#000000\"\n").unwrap();
+        let c = builtin(CLIENT_ID).unwrap();
         assert_eq!(t.bg, Color32::BLACK);
         assert_eq!(t.accent, c.accent);
         assert_eq!(t.layout, c.layout);
@@ -520,11 +511,11 @@ mod tests {
 
     #[test]
     fn user_changes_sit_on_top_of_the_theme() {
-        let mut t = builtin("classic").unwrap();
+        let mut t = builtin(DEFAULT_ID).unwrap();
         t.tokens.accent = Color32::from_rgb(1, 2, 3);
         t.tokens.radius = 6;
         let choice = choice_for(&t);
-        assert_eq!(choice.id, "classic");
+        assert_eq!(choice.id, DEFAULT_ID);
         assert_eq!(choice.accent, Some(Color32::from_rgb(1, 2, 3)));
         assert_eq!(choice.accent_2, None);
         let back = resolve(&choice);
@@ -532,9 +523,9 @@ mod tests {
         assert_eq!(back.radius, 6);
         assert_eq!(back.radius_small, 4);
         assert_eq!(choice.areas, None);
-        // Saved settings from before theme packages.
-        let old = LegacyTheme { name: "Aurora".into(), accent: builtin("aurora").unwrap().accent, accent_2: Color32::TRANSPARENT, radius: 0 };
-        assert_eq!(old.to_choice(), ThemeChoice { id: "aurora".into(), ..Default::default() });
+        // Saved settings from before theme packages fall back to the default theme.
+        let old = LegacyTheme { name: "Aurora".into(), accent: builtin(DEFAULT_ID).unwrap().accent, accent_2: Color32::TRANSPARENT, radius: 0 };
+        assert_eq!(old.to_choice(), ThemeChoice { id: DEFAULT_ID.into(), ..Default::default() });
     }
 }
 

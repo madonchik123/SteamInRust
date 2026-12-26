@@ -719,11 +719,13 @@ impl Library {
             let gap = t.spacing.lg;
             let cols = (((ui.available_width() + gap) / (card.x + gap)).floor() as usize).max(1);
             let width = (ui.available_width() - gap * (cols - 1) as f32) / cols as f32;
+            let img_h = (width * 0.5).round();
+            let height = t.typography.body_s.size + (t.spacing.sm - 2.0) + img_h + (t.spacing.sm - 2.0) + t.typography.body_m.size * 2.7 + t.spacing.xs + t.typography.body_l.size + 4.0;
             for row in posts.chunks(cols) {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     for (id, index, e) in row {
-                        self.news_card(ui, t, ctx, *id, *index, e, vec2(width, card.y), now);
+                        self.news_card(ui, t, ctx, *id, *index, e, vec2(width, height.max(card.y)), now);
                     }
                 });
                 ui.add_space(gap);

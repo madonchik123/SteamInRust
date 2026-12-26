@@ -1006,10 +1006,12 @@ impl Library {
         job.wrap.max_rows = 2;
         job.wrap.overflow_character = Some('…');
         let galley = ui.painter().layout_job(job);
+        let title_bottom = text_rect.top() + galley.size().y;
         ui.painter().galley(text_rect.min, galley, t.text);
         let game = ctx.state.app_name(id).unwrap_or_default().to_string();
         let s = t.typography.body_l.size;
-        let icon = Rect::from_min_size(pos2(r.left(), r.bottom() - s - 2.0), egui::Vec2::splat(s));
+        let icon_top = (r.bottom() - s - 2.0).max(title_bottom + t.spacing.xs);
+        let icon = Rect::from_min_size(pos2(r.left(), icon_top), egui::Vec2::splat(s));
         let ok = ctx.state.apps.as_ref().and_then(|a| a.get(&id)).and_then(|o| o.icon.as_deref()).is_some_and(|h| w::paint_cover(ui, icon, &art::icon(id, h), t.corner_small()));
         let x = if ok { icon.right() + t.spacing.sm - 2.0 } else { r.left() };
         ui.painter().text(pos2(x, icon.center().y), Align2::LEFT_CENTER, game, small, t.text_dim);

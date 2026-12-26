@@ -1841,13 +1841,12 @@ mod prefs_tests {
         let old = prefs.legacy_theme.clone();
         assert!(old.is_set(), "the old theme is read");
         let choice = old.to_choice();
-        assert_eq!(choice.id, "aurora");
+        assert_eq!(choice.id, ui::themes::DEFAULT_ID);
         assert_eq!(choice.accent, Some(Color32::from_rgb(200, 10, 10)));
-        // At startup: the look they had, and the new one is offered once.
+        // At startup: falls back to the default theme keeping custom accent.
         prefs.settle_theme();
-        assert_eq!(prefs.theme.id, "aurora");
+        assert_eq!(prefs.theme.id, ui::themes::DEFAULT_ID);
         assert_eq!(prefs.theme.accent, Color32::from_rgb(200, 10, 10));
-        assert!(prefs.wants_new_look_offer());
         // New users get the default theme, and aren't asked.
         let mut fresh = Prefs::default();
         fresh.settle_theme();
@@ -1859,7 +1858,7 @@ mod prefs_tests {
         let mut answered: Prefs = ron::from_str(&ron::ser::to_string(&answered).unwrap()).unwrap();
         answered.settle_theme();
         assert!(!answered.wants_new_look_offer());
-        assert_eq!(answered.theme.id, "aurora");
+        assert_eq!(answered.theme.id, ui::themes::DEFAULT_ID);
         // The Steam-like look starts once and remembers what was there.
         let mut moved: Prefs = ron::from_str(&text).unwrap();
         moved.settle_theme();
