@@ -1393,9 +1393,20 @@ impl SteamApp {
 
 impl eframe::App for SteamApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        // Transparent so the overlay window can see through; the main window
-        // paints its own background.
-        [0.0, 0.0, 0.0, 0.0]
+        // Keep transparency only on macOS.
+        if cfg!(target_os = "macos") {
+            return [0.0, 0.0, 0.0, 0.0];
+        }
+
+        // Linux and Windows: clear with an opaque background.
+        let bg = self.prefs.theme.bg;
+
+        [
+            bg.r() as f32 / 255.0,
+            bg.g() as f32 / 255.0,
+            bg.b() as f32 / 255.0,
+            1.0,
+        ]
     }
 
     /// Previews of an `--offscreen` copy can't be pointed at with the real
@@ -1500,11 +1511,21 @@ impl eframe::App for SteamApp {
 
         // Closing the window hides it in the tray (like Steam) unless "Exit" was chosen.
         let signed_in_now = self.state.phase == Phase::LoggedIn;
-        if ctx.input(|i| i.viewport().close_requested()) && self.prefs.close_to_tray && signed_in_now && !self.exiting {
+        let close_requested = ctx.input(|i| i.viewport().close_requested());
+        let wayland_session = cfg!(target_os = "linux")
+            && std::env::var_os("WAYLAND_DISPLAY").is_some();
+
+        // winit does not support hiding windows on Wayland.
+        if close_requested
+            && self.prefs.close_to_tray
+            && signed_in_now
+            && !self.exiting
+            && !wayland_session
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             self.hidden = true;
-        } else if ctx.input(|i| i.viewport().close_requested()) && !self.exiting && self.downloading() {
+        } else if close_requested && !self.exiting && self.downloading() {
             // Closing for real while something downloads: ask first.
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.confirm_exit = true;

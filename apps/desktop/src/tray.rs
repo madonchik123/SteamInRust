@@ -61,8 +61,6 @@ pub struct Tray {
     rx: mpsc::Receiver<TrayCmd>,
     tx: Arc<Mutex<mpsc::Sender<TrayCmd>>>,
     menu: Arc<Mutex<MenuState>>,
-    /// The menu window exists (created on first use, then kept hidden).
-    created: bool,
 }
 
 /// `logo` drawn at the size the tray shows it at, so it isn't blurry.
@@ -94,7 +92,7 @@ impl Tray {
             }
         }));
         let menu = MenuState { height: 400.0, ..Default::default() };
-        Self { _icon: icon, rx, tx: Arc::new(Mutex::new(tx)), menu: Arc::new(Mutex::new(menu)), created: false }
+        Self { _icon: icon, rx, tx: Arc::new(Mutex::new(tx)), menu: Arc::new(Mutex::new(menu)),  }
     }
 
     /// Show another version of the logo (picked in Settings → Appearance).
@@ -138,13 +136,21 @@ impl Tray {
     }
 }
 
-/// Keep the menu window alive (hidden when closed) and feed it fresh data.
+// Create the tray menu viewport only while the menu is open.
 pub fn show(app: &mut SteamApp, ctx: &egui::Context) {
     let open = app.tray.menu.lock().unwrap().open;
+    // Wayland: don't keep an invisible native tray window alive.
+    #[cfg(target_os = "linux")]
+    if !open {
+        ctx.send_viewport_cmd_to(
+            egui::ViewportId::from_hash_of(MENU_ID),
+                                 egui::ViewportCommand::Close,
+        );
+        return;
+    }
     let recent = if open && app.state.phase == client::state::Phase::LoggedIn { crate::bigpicture::screens::with_library(app, &mut Vec::new(), |lib, cx| lib.recent_installed(cx, RECENT)) } else { None };
     app.tray.menu.lock().unwrap().data = MenuData { recent: recent.unwrap_or_default(), ..snapshot(app) };
-    // Created hidden right away, so even the first right-click is instant.
-    app.tray.created = true;
+    // The tray menu viewport exists only while open.
     let (pos, size) = {
         let m = app.tray.menu.lock().unwrap();
         let size = vec2(MENU_W, m.height);
