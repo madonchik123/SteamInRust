@@ -77,6 +77,7 @@ Steam's website" still works; it just isn't native yet.
 | Verify files, uninstall, desktop shortcuts, browse local files (also while installing) | Done. Uninstalling also removes the game's Workshop items and unused download manifests, like Steam |
 | Move a game to another library folder (Properties → Installed files, the game's Manage menu, Settings → Storage): several games at once, space needed and free, progress with Cancel | Done. Files are copied, checked by hash, and the originals deleted only after the switch; a move cut off by a crash is finished or undone at the next start. Workshop items, the Proton prefix and shader cache move too. Tested only on made-up libraries in a temp folder, never on a real game, a second physical drive, or with Steam's own app open (it may need a restart to see the new location). Moving within one drive still copies, so it needs the free space |
 | Achievements with rarity, sorting and comparing with a friend | Done |
+| Friends on a game's page: playing now, played recently, played before, own it, have it on their wishlist, with their hours | Done, in Big Picture too |
 
 ## Downloads and installs
 
@@ -264,7 +265,7 @@ Details: [steam-compatibility.md](steam-compatibility.md).
 | Menu & power options | Done: Exit Big Picture, Settings, **Power** submenu (Sleep, Restart, Shut down on Windows and macOS), Close menu, and Quit SteamInRust |
 | Home: continue playing, recently played, what's new | Done |
 | Library: cover grid with Installed and All games | Done |
-| Game page: Play, Install, Update, Pause and Resume, launch option picker (when 2+ options match this OS), play time, size, achievements | Done |
+| Game page: Play, Install, Update, Pause and Resume, launch option picker (when 2+ options match this OS), play time, size, achievements, friends who play, played, own or want the game | Done |
 | Store: front page, sections, search with an on-screen keyboard (English and Russian), store pages with screenshots you can flip with the mouse wheel, wishlist | Done. Buying moves to the normal window, because Steam only takes payment on its website |
 | Downloads: progress, pause, resume, cancel, queue | Done |
 | Friends and chat | Done: **Search friends** (on-screen keyboard or a real one), a page per friend (join their game, invite to yours, profile), group chats with their rooms, and a full-screen chat for a controller, keyboard or mouse. Pick a message to reply with a quote, react, copy it, show a spoiler, load a picture or video from another site, open a picture large (Back closes it), play a video, open a link (its whole address shown first), open it in the browser or copy it, join a game or report it. Emoticons, stickers, chat effects, link cards and slash commands work, and you can send a screenshot or your trade link, or paste a picture with Ctrl+V or drop one on the window (shown before it's sent). Store, Workshop, community and profile links open inside Big Picture (their pages are read with up and down; their buttons need a mouse). Trade offers, voice rooms, inviting people and managing a group stay in the normal window |

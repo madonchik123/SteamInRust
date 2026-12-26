@@ -85,6 +85,8 @@ pub struct State {
     pub servers: HashMap<String, Result<crate::a2s::ServerInfo, String>>,
     /// A game's achievement list, once loaded.
     pub achievement_list: HashMap<AppId, Result<Vec<model::Achievement>, String>>,
+    /// Your friends and a game, once loaded.
+    pub friends_play: HashMap<AppId, model::FriendsPlay>,
     pub downloads: HashMap<AppId, model::DownloadStatus>,
     pub download_queue: Vec<AppId>,
     /// Queued games that were set aside part-way, with how far they got.
@@ -396,6 +398,11 @@ impl State {
                 }
                 self.achievement_list.insert(*app_id, result.clone());
             }
+            Event::FriendsPlay { app_id, result } => match result {
+                Ok(play) => drop(self.friends_play.insert(*app_id, play.clone())),
+                // What came before stays; the page asks again later.
+                Err(e) => tracing::debug!("friends who play {app_id}: {e}"),
+            },
             Event::AchievementProgress(list) => {
                 for (app, unlocked, total) in list {
                     self.achievements.insert(*app, (*unlocked, *total));

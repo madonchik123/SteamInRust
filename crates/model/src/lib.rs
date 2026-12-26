@@ -1765,6 +1765,25 @@ pub struct Achievement {
     pub global_percent: f32,
 }
 
+/// How much a friend has played a game.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FriendPlay {
+    pub steam_id: SteamId,
+    /// In the past two weeks.
+    pub recent_minutes: u64,
+    pub total_minutes: u64,
+}
+
+/// Your friends and a game, in Steam's own lists.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FriendsPlay {
+    pub in_game: Vec<FriendPlay>,
+    pub recent: Vec<FriendPlay>,
+    pub before: Vec<FriendPlay>,
+    pub own: Vec<FriendPlay>,
+    pub wishlist: Vec<FriendPlay>,
+}
+
 /// A game on someone's profile, with their playtime.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlayerGame {

@@ -418,6 +418,8 @@ pub struct Library {
     collapsed: BTreeSet<String>,
     /// Games whose achievements were asked for this session.
     asked_achievements: BTreeSet<AppId>,
+    /// When a game's friends were last asked for.
+    asked_friends_play: BTreeMap<AppId, std::time::Instant>,
     /// "DLC" in a game's links: scroll down to its DLC.
     scroll_to_dlc: bool,
     /// Where the page starts, right of the game list (for the filters popup).
@@ -481,6 +483,8 @@ impl Extension for Library {
         match event {
             client::Event::VerifyFinished { app_id, result } => self.verify_finished(ctx, *app_id, result),
             client::Event::LoggedIn { steam_id, .. } => {
+                // Another account has other friends.
+                self.asked_friends_play.clear();
                 self.send_cloud_settings(ctx);
                 ctx.send(Command::LoadSteamCollections);
                 // Account-wide play history, for "Recent games".

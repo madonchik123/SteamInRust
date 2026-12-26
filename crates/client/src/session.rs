@@ -1262,6 +1262,7 @@ async fn online(
                 Some(Command::LoadPlayerGames { steam_id, language }) => st.load_player_games(steam_id, language, sink),
                 Some(Command::LoadAchievementProgress { app_ids }) => st.load_achievement_progress(app_ids, sink),
                 Some(Command::LoadAchievements { app_id, language }) => st.load_achievements(app_id, language, sink),
+                Some(Command::LoadFriendsPlay { app_id }) => st.load_friends_play(app_id, sink),
                 Some(Command::SetAchievement { app_id, name, unlocked }) => st.set_achievement(app_id, name, unlocked, sink),
                 Some(Command::ResetStats { app_id, achievements_too }) => st.reset_stats(app_id, achievements_too, sink),
                 Some(Command::ActivateKey { key }) => st.activate_key(key, sink),
@@ -3109,6 +3110,14 @@ impl Online {
                 Ok(r) => sink(Event::AchievementProgress(r.achievement_progress.iter().map(|a| (a.appid() as AppId, a.unlocked(), a.total())).collect())),
                 Err(e) => tracing::debug!("achievement progress: {e}"),
             }
+        });
+    }
+
+    fn load_friends_play(&self, app_id: AppId, sink: &Sink) {
+        let (conn, sink) = (self.conn.clone(), sink.clone());
+        tokio::spawn(async move {
+            let result = crate::friends_play::load(&conn, app_id).await;
+            sink(Event::FriendsPlay { app_id, result });
         });
     }
 

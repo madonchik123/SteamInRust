@@ -689,8 +689,9 @@ impl BigPicture {
             if let (true, Some((r, Place::Page))) = (moved, focused) {
                 let top = r.top() - (view.top() - sc.pos);
                 sc.reveal(top, top + r.height(), view.height(), view.height() * 0.2);
-                // Near the start: show the very top (the page title, the hero).
-                if sc.target < view.height() * 0.35 {
+                // Near the start: show the very top (the page title, the
+                // hero), unless that would hide what's focused.
+                if sc.target < view.height() * 0.35 && top + r.height() <= view.height() {
                     sc.target = 0.0;
                 }
             }
