@@ -16,6 +16,9 @@ Scripts are written in [Rhai](https://rhai.rs). They run in a sandbox:
 - CPU time, recursion, string, array and map sizes are capped;
 - a plugin that fails only stops itself, never the app.
 
+User-written Rhai plugins loaded by the sandbox may use their own license and
+are not considered derivative works of the host.
+
 The code is in [`crates/plugins`](../crates/plugins/src/lib.rs). The examples
 are in [`crates/plugins/examples`](../crates/plugins/examples).
 

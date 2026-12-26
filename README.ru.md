@@ -16,7 +16,7 @@
   <a href="https://github.com/madonchik123/SteamInRust/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/madonchik123/SteamInRust?style=flat-square&color=4F8CFF"></a>
   <a href="https://github.com/madonchik123/SteamInRust/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/madonchik123/SteamInRust/ci.yml?branch=main&style=flat-square&label=CI"></a>
   <img alt="Platform" src="https://img.shields.io/badge/Windows%2010%2F11%20%C2%B7%20macOS%2011%2B-4F8CFF?style=flat-square">
-  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2FB36B?style=flat-square">
+  <img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-2FB36B?style=flat-square">
 </p>
 
 <p align="center">
@@ -162,4 +162,4 @@ cargo test -p steam-rs
 
 ## Лицензия
 
-MIT — см. [LICENSE](LICENSE). SteamInRust — неофициальный проект с открытым исходным кодом, не связанный с Valve Corporation.
+GPL-3.0-or-later — см. [LICENSE](LICENSE). Версии, выпущенные до смены лицензии, остаются под лицензией MIT ([LICENSE-MIT-HISTORICAL](LICENSE-MIT-HISTORICAL)). SteamInRust — неофициальный проект с открытым исходным кодом, не связанный с Valve Corporation.
