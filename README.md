@@ -141,6 +141,14 @@ cargo test -p client --lib launch
 cargo test -p steam-rs
 ```
 
+### Proxy
+
+On Windows, the Steam connection automatically uses the configured system HTTP proxy (from Internet Settings) when `STEAMINRUST_PROXY` is unset. To override it explicitly (or on other platforms), set:
+
+```sh
+STEAMINRUST_PROXY=http://host:port
+```
+
 ---
 
 ## Documentation

@@ -261,14 +261,96 @@ impl Connection {
     }
 }
 
-/// `host:port` of the HTTP proxy for the Steam connection, from
-/// `STEAMINRUST_PROXY` (`http://host:port`). Opt-in, so a system-wide
-/// `HTTPS_PROXY` doesn't change how the app reaches Steam.
+/// `host:port` of the HTTP proxy for the Steam connection.
+/// Checks `STEAMINRUST_PROXY` (`http://host:port`) first, then on Windows
+/// falls back to the system HTTP proxy in Internet Settings.
 fn proxy() -> Option<String> {
-    let raw = std::env::var("STEAMINRUST_PROXY").ok().filter(|v| !v.trim().is_empty())?;
-    let rest = raw.trim().strip_prefix("http://").unwrap_or(raw.trim());
+    if let Ok(raw) = std::env::var("STEAMINRUST_PROXY") {
+        if !raw.trim().is_empty() {
+            return parse_proxy_url(&raw);
+        }
+    }
+    #[cfg(windows)]
+    if let Some(p) = windows_system_proxy() {
+        tracing::info!("using Windows system HTTP proxy {p}");
+        return Some(p);
+    }
+    None
+}
+
+fn parse_proxy_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let rest = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+        .unwrap_or(trimmed);
+    if rest.starts_with("socks") {
+        return None;
+    }
     let host = rest.split('/').next().unwrap_or(rest);
-    (!host.is_empty() && !rest.starts_with("socks")).then(|| host.to_string())
+    (!host.is_empty()).then(|| host.to_string())
+}
+
+/// Parse Windows `ProxyServer` value: either a single `host:port` / URL or a
+/// semicolon-separated list like `http=127.0.0.1:8080;https=127.0.0.1:8443`.
+/// Prefers `https`, then `http`, ignoring `socks`.
+#[cfg(any(windows, test))]
+fn parse_windows_proxy(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if !raw.contains('=') {
+        return parse_proxy_url(raw);
+    }
+    let mut http = None;
+    let mut https = None;
+    for part in raw.split(';') {
+        let Some((scheme, addr)) = part.trim().split_once('=') else { continue };
+        match scheme.trim().to_ascii_lowercase().as_str() {
+            "https" => https = parse_proxy_url(addr),
+            "http" => http = parse_proxy_url(addr),
+            _ => {}
+        }
+    }
+    https.or(http)
+}
+
+#[cfg(windows)]
+fn windows_system_proxy() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+    let read_val = |name: &str| -> Option<String> {
+        let out = std::process::Command::new("reg")
+            .args(["query", KEY, "/v", name])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with(name) {
+                let mut parts = trimmed.split_whitespace();
+                let _name = parts.next()?;
+                let _kind = parts.next()?;
+                return parts.next().map(String::from);
+            }
+        }
+        None
+    };
+    let enabled = read_val("ProxyEnable")?;
+    if enabled != "0x1" && enabled != "1" {
+        return None;
+    }
+    let server = read_val("ProxyServer")?;
+    parse_windows_proxy(&server)
 }
 
 /// A TCP tunnel to `endpoint` through an HTTP proxy (`CONNECT`).
@@ -339,5 +421,18 @@ mod tests {
     fn rejects_oversized_ws_frame_before_decode() {
         let huge = vec![0u8; crate::packet::MAX_MULTI_UNZIPPED + 1];
         assert!(decode_ws_frame(&huge).is_err());
+    }
+
+    #[test]
+    fn parses_proxy_urls_and_windows_proxy_values() {
+        assert_eq!(parse_proxy_url("http://127.0.0.1:7890/").as_deref(), Some("127.0.0.1:7890"));
+        assert_eq!(parse_proxy_url("127.0.0.1:8080").as_deref(), Some("127.0.0.1:8080"));
+        assert_eq!(parse_proxy_url("socks5://127.0.0.1:1080"), None);
+        assert_eq!(parse_proxy_url("  "), None);
+
+        assert_eq!(parse_windows_proxy("127.0.0.1:7890").as_deref(), Some("127.0.0.1:7890"));
+        assert_eq!(parse_windows_proxy("http=127.0.0.1:8080;https=127.0.0.1:8443;socks=127.0.0.1:1080").as_deref(), Some("127.0.0.1:8443"));
+        assert_eq!(parse_windows_proxy("http=127.0.0.1:8080;socks=127.0.0.1:1080").as_deref(), Some("127.0.0.1:8080"));
+        assert_eq!(parse_windows_proxy("socks=127.0.0.1:1080"), None);
     }
 }

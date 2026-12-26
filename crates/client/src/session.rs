@@ -145,10 +145,19 @@ pub async fn run(mut cmds: Cmds, sink: Sink) {
     }
 }
 
+/// Put `:443` endpoints first (preserving relative order) so environments
+/// where `:270xx` TLS handshakes fail through a proxy reach a working server
+/// right away (#286).
+fn prioritize_cm_servers(servers: Vec<String>) -> Vec<String> {
+    let (mut p443, other): (Vec<_>, Vec<_>) = servers.into_iter().partition(|s| s.ends_with(":443"));
+    p443.extend(other);
+    p443
+}
+
 pub(crate) async fn connect_any() -> Result<(Connection, net::connection::Events), Error> {
-    let servers = net::directory::websocket_servers().await?;
+    let servers = prioritize_cm_servers(net::directory::websocket_servers().await?);
     let mut last = None;
-    for server in servers.iter().take(4) {
+    for server in &servers {
         match tokio::time::timeout(Duration::from_secs(10), Connection::connect(server)).await {
             Ok(Ok(c)) => return Ok(c),
             Ok(Err(e)) => {
@@ -4460,6 +4469,25 @@ mod shared_copy_tests {
         // If I also own a copy -> allowed.
         shared.insert(app, vec![me, friend1]);
         assert!(!shared_copy_in_use(me, app, &shared, &running));
+    }
+
+    #[test]
+    fn prioritize_cm_servers_puts_443_first_preserving_order() {
+        let input = vec![
+            "ext1.steamserver.net:27018".to_string(),
+            "ext2.steamserver.net:443".to_string(),
+            "ext3.steamserver.net:27020".to_string(),
+            "ext4.steamserver.net:443".to_string(),
+        ];
+        assert_eq!(
+            super::prioritize_cm_servers(input),
+            vec![
+                "ext2.steamserver.net:443",
+                "ext4.steamserver.net:443",
+                "ext1.steamserver.net:27018",
+                "ext3.steamserver.net:27020",
+            ]
+        );
     }
 }
 
