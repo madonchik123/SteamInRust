@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.27.0](https://github.com/madonchik123/SteamInRust/compare/v0.26.0...v0.27.0) (2026-12-26)
+
+
+### New
+
+* a layout like the official Steam client, switchable for each area in Settings ([#280](https://github.com/madonchik123/SteamInRust/issues/280)) ([e5dcce8](https://github.com/madonchik123/SteamInRust/commit/e5dcce8ff4115a2d8be785a46df50347d60b936d))
+
+
+### Fixes
+
+* games no longer say Steam isn't running when an elevated program started SteamInRust ([#290](https://github.com/madonchik123/SteamInRust/issues/290)) ([fdf995a](https://github.com/madonchik123/SteamInRust/commit/fdf995a94a1277bd6e7ba63d373791b288950f27))
+* games only get Steam Input when Steam would turn it on, and the Steam Input setting in Properties works ([#291](https://github.com/madonchik123/SteamInRust/issues/291)) ([c05928d](https://github.com/madonchik123/SteamInRust/commit/c05928da81d4018171d3d282ce696a9be4928e28))
+* honor Windows system HTTP proxy ([#285](https://github.com/madonchik123/SteamInRust/issues/285)) and prefer :443 CM servers ([#286](https://github.com/madonchik123/SteamInRust/issues/286)) ([#287](https://github.com/madonchik123/SteamInRust/issues/287)) ([5e79a7b](https://github.com/madonchik123/SteamInRust/commit/5e79a7bc8277577271708a34278e4b8f167956bd))
+* keep Friends viewport alive hidden so Tray &gt; Friends leaves main window hidden ([#288](https://github.com/madonchik123/SteamInRust/issues/288)) ([#289](https://github.com/madonchik123/SteamInRust/issues/289)) ([c7ffa73](https://github.com/madonchik123/SteamInRust/commit/c7ffa73c7faa6c9d3923d6a0d5607b93bb13ed0d))
+* translate missing tr_dyn strings, keep only steaminrust/client themes, fix news card overlap ([#282](https://github.com/madonchik123/SteamInRust/issues/282)) ([0d20610](https://github.com/madonchik123/SteamInRust/commit/0d2061090d99a61d97d78e4ccf6a89ab32a0ffc8))
+
 ## [0.26.0](https://github.com/madonchik123/SteamInRust/compare/v0.25.0...v0.26.0) (2026-12-26)
 
 
