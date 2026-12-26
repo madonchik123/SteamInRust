@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ui::{Theme, icons, widgets as w};
 
+#[path = "downloads_client.rs"]
+mod like_client;
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DownloadSettings {
@@ -68,6 +71,8 @@ pub struct Downloads {
     cleared: BTreeSet<AppId>,
     /// The gear was clicked: scroll down to the settings.
     show_settings: bool,
+    /// The settings are open instead of the list (Steam-like layout).
+    client_settings: bool,
 }
 
 /// How much speed history the graph shows.
@@ -107,6 +112,7 @@ impl Downloads {
             selected: BTreeSet::new(),
             cleared: BTreeSet::new(),
             show_settings: false,
+            client_settings: false,
         }
     }
 }
@@ -160,6 +166,12 @@ impl Extension for Downloads {
         self.sync_limits(ctx);
     }
 
+    fn on_navigate(&mut self, _page: &str, arg: Option<&str>) {
+        // Settings → Downloads opens the settings here.
+        self.client_settings = arg == Some("settings");
+        self.show_settings = self.client_settings;
+    }
+
     fn page(&mut self, _page: &str, ui: &mut Ui, ctx: &mut Ctx) {
         let t = ctx.theme.clone();
         self.sync_limits(ctx);
@@ -170,6 +182,12 @@ impl Extension for Downloads {
         }
         let (rows, hidden) = self.rows(ctx.state, &ctx.local.games);
         self.selected.retain(|id| rows.iter().any(|r| r.id == *id));
+        if Self::running(ctx).count() > 0 {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+        }
+        if t.is_client(ui::theme::Area::Downloads) {
+            return self.client_page(ui, &t, ctx, &rows, hidden);
+        }
         let side = (t.spacing.xl + 1.0) as i8;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             egui::Frame::new().inner_margin(Margin { left: side, right: side, top: (t.spacing.xl + 4.0) as i8, bottom: (t.spacing.xl * 2.0) as i8 }).show(ui, |ui| {
@@ -235,9 +253,6 @@ impl Extension for Downloads {
                 }
             });
         });
-        if Self::running(ctx).count() > 0 {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
-        }
     }
 
     fn as_any(&mut self) -> Option<&mut dyn std::any::Any> {
