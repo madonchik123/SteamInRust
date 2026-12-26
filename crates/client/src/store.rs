@@ -8,7 +8,7 @@
 //! with the user's login. Without a credential store, sign-ins aren't
 //! remembered at all.
 
-use model::SteamId;
+use model::{PersonaState, SteamId};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -20,6 +20,10 @@ pub struct SavedAccount {
     pub persona_name: String,
     #[serde(default)]
     pub avatar_hash: Option<String>,
+    /// The status the player last chose, set again at the next sign-in
+    /// (`None`: never chosen, so Online).
+    #[serde(default)]
+    pub status: Option<PersonaState>,
     /// From the credential store ([`credentials`]); empty from [`load`] and
     /// [`find`]. Read from old plaintext files only to move it out of them.
     #[serde(default, skip_serializing)]
@@ -36,6 +40,7 @@ impl std::fmt::Debug for SavedAccount {
             .field("steam_id", &self.steam_id)
             .field("persona_name", &self.persona_name)
             .field("avatar_hash", &self.avatar_hash)
+            .field("status", &self.status)
             .field("refresh_token", &"[REDACTED]")
             .field("guard_data", &self.guard_data.as_ref().map(|_| "[REDACTED]"))
             .finish()
@@ -286,6 +291,19 @@ pub fn find(account: &str) -> Option<SavedAccount> {
     load().into_iter().find(|a| a.account_name.eq_ignore_ascii_case(account))
 }
 
+/// Fill in what a new sign-in doesn't know from the account saved before.
+fn keep_details(acc: &mut SavedAccount, old: &SavedAccount) {
+    if acc.persona_name.is_empty() {
+        acc.persona_name = old.persona_name.clone();
+    }
+    if acc.avatar_hash.is_none() {
+        acc.avatar_hash = old.avatar_hash.clone();
+    }
+    if acc.status.is_none() {
+        acc.status = old.status;
+    }
+}
+
 /// Insert or update by account name, keeping fields the new value leaves
 /// empty. Its credentials go to the credential store (if there's none, the
 /// sign-in just isn't remembered).
@@ -304,12 +322,7 @@ pub fn upsert(mut acc: SavedAccount) {
         acc.guard_data = None;
     }
     if let Some(old) = list.iter().find(|a| a.account_name.eq_ignore_ascii_case(&acc.account_name)) {
-        if acc.persona_name.is_empty() {
-            acc.persona_name = old.persona_name.clone();
-        }
-        if acc.avatar_hash.is_none() {
-            acc.avatar_hash = old.avatar_hash.clone();
-        }
+        keep_details(&mut acc, old);
     }
     list.retain(|a| !a.account_name.eq_ignore_ascii_case(&acc.account_name));
     list.insert(0, acc);
@@ -404,6 +417,7 @@ mod tests {
             steam_id: 76561198000000001,
             persona_name: "Alice".into(),
             avatar_hash: None,
+            status: None,
             refresh_token: "eyJhbGciOi.secret_refresh".into(),
             guard_data: Some("guard_machine_secret".into()),
         };
@@ -411,6 +425,25 @@ mod tests {
         assert!(saved_dbg.contains("alice"));
         assert!(!saved_dbg.contains("secret_refresh"), "refresh_token leaked in SavedAccount Debug: {saved_dbg}");
         assert!(!saved_dbg.contains("guard_machine_secret"), "guard_data leaked in SavedAccount Debug: {saved_dbg}");
+    }
+
+    #[test]
+    fn the_chosen_status_is_saved_and_survives_a_new_sign_in() {
+        // A file from before the status was saved still loads.
+        let old: SavedAccount = serde_json::from_str(r#"{"account_name":"alice","steam_id":76561198000000001,"persona_name":"Alice"}"#).unwrap();
+        assert_eq!(old.status, None);
+
+        for s in [PersonaState::Online, PersonaState::Away, PersonaState::Busy, PersonaState::Invisible, PersonaState::Offline] {
+            let chosen = SavedAccount { status: Some(s), ..old.clone() };
+            let read: SavedAccount = serde_json::from_str(&serde_json::to_string(&chosen).unwrap()).unwrap();
+            assert_eq!(read.status, Some(s));
+
+            // Signing in again with a password or QR code knows no status.
+            let mut fresh = SavedAccount { persona_name: String::new(), ..old.clone() };
+            keep_details(&mut fresh, &read);
+            assert_eq!(fresh.status, Some(s));
+            assert_eq!(fresh.persona_name, "Alice");
+        }
     }
 
     #[cfg(unix)]

@@ -128,7 +128,7 @@ All native, no web view.
 
 | | |
 | --- | --- |
-| Friends list with live status, the game being played and rich presence | Done |
+| Friends list with live status, the game being played and rich presence | Done. The status you choose is kept across restarts, for each account |
 | One-to-one chat with history, typing indicator and unread counts | Done |
 | One Friends & Chat window, like Steam's: the friends list docked on the right, the open chat beside it on the left, conversations switched inside it. It works while the main window is in the tray | Done. It replaced the friends panel, the hover preview and the friends page in Community |
 | Right-click menu: join game, view server info (live A2S query), watch game, view game info, invite to play, nickname, favorites, remove, block | Done |
