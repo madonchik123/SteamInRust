@@ -12,6 +12,8 @@ mod props;
 pub(crate) mod game_move;
 #[path = "library_views.rs"]
 mod views;
+#[path = "library_client.rs"]
+mod like_client;
 #[path = "library_steamplay.rs"]
 mod steamplay;
 #[path = "library_dynamic.rs"]
@@ -212,6 +214,12 @@ struct Saved {
     steam_base: Collections,
     /// "Installed games first" turned off.
     installed_mixed: bool,
+    sort: Sort,
+    /// The Steam-like library: the list from Z to A, the shelves above all
+    /// games, and news only from installed games.
+    side_reversed: bool,
+    shelves: Vec<String>,
+    news_installed: bool,
     /// The page bar's filter buttons: the filters popup, "Recent games" and
     /// "Ready to play".
     filters: AdvFilters,
@@ -267,10 +275,12 @@ enum Filter {
     Installed,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 enum Sort {
     #[default]
     Name,
+    /// When it came to the account.
+    Added,
     Recent,
     Playtime,
     Size,
@@ -414,6 +424,15 @@ pub struct Library {
     /// games first" option turned off). Stored the other way round so
     /// that "on" is what a missing or older save means.
     installed_mixed: bool,
+    /// The Steam-like library (`library_client.rs`): the list from Z to A,
+    /// the shelves above all games and where each is scrolled to, what the
+    /// big grid shows when it isn't every game, and the news row.
+    side_reversed: bool,
+    shelves: Vec<String>,
+    shelf_first: HashMap<String, usize>,
+    grid_shelf: Option<String>,
+    news_installed: bool,
+    news_first: usize,
     /// Groups closed in the Collections tab.
     collapsed: BTreeSet<String>,
     /// Games whose achievements were asked for this session.
@@ -461,6 +480,18 @@ impl Extension for Library {
     fn on_navigate(&mut self, _page: &str, arg: Option<&str>) {
         self.dialog = None;
         self.reader = None;
+        // The menus open these two ("News and Updates", "Add a non-Steam Game").
+        match arg {
+            Some("news") => {
+                self.selected = None;
+                return self.open_tab(Tab::News);
+            }
+            Some("add-game") => {
+                self.adding = Some(CustomGame::default());
+                return;
+            }
+            _ => {}
+        }
         // Links can ask for an action: "install:ID", "uninstall:ID", "verify:ID", "play:ID".
         match arg.and_then(|a| a.split_once(':')) {
             // "collection:<id>" edits a dynamic collection, "collection:new" makes one.
@@ -557,7 +588,8 @@ impl Extension for Library {
         }
         // The game list beside the page (Figma: 390 of 1920 px), darker
         // at the top and fading into the page's background.
-        let side = (ui.available_width() * 0.2).clamp(270.0, 390.0);
+        let client = t.is_client(ui::theme::Area::Library);
+        let side = if client { like_client::side_width(&t) } else { (ui.available_width() * 0.2).clamp(270.0, 390.0) };
         egui::Panel::left("library-list")
             .exact_size(side)
             .resizable(false)
@@ -565,6 +597,9 @@ impl Extension for Library {
             .show(ui, |ui| {
                 let r = ui.max_rect();
                 self.page_left = r.right();
+                if client {
+                    return self.client_sidebar(ui, &t, ctx);
+                }
                 w::gradient(ui.painter(), r, t.raised, t.raised.gamma_multiply(0.0), false);
                 egui::Frame::new().inner_margin(Margin { left: 11, right: 0, top: 10, bottom: 8 }).show(ui, |ui| self.sidebar(ui, &t, ctx));
             });
@@ -601,6 +636,10 @@ impl Extension for Library {
             pending_shortcuts: self.shortcut_after_install.clone(),
             steam_base: self.steam_base.clone(),
             installed_mixed: self.installed_mixed,
+            sort: self.sort,
+            side_reversed: self.side_reversed,
+            shelves: self.shelves.clone(),
+            news_installed: self.news_installed,
             filters: self.adv.clone(),
             recent: self.recent,
             ready_only: self.filter == Filter::Installed,
@@ -629,6 +668,10 @@ impl Extension for Library {
         self.shortcut_after_install = saved.pending_shortcuts;
         self.steam_base = saved.steam_base;
         self.installed_mixed = saved.installed_mixed;
+        self.sort = saved.sort;
+        self.side_reversed = saved.side_reversed;
+        self.shelves = saved.shelves;
+        self.news_installed = saved.news_installed;
         self.adv = saved.filters;
         self.recent = saved.recent;
         self.filter = if saved.ready_only { Filter::Installed } else { Filter::All };
@@ -1202,6 +1245,7 @@ impl Library {
         });
         match self.sort {
             Sort::Name => items.sort_by_key(|e| e.name.to_lowercase()),
+            Sort::Added => items.sort_by_key(|e| std::cmp::Reverse(e.owned.map(|o| o.added))),
             Sort::Recent => items.sort_by_key(|e| std::cmp::Reverse(e.installed.and_then(|g| g.last_played).or_else(|| self.shortcut_played(e.app_id)))),
             Sort::Playtime => items.sort_by_key(|e| std::cmp::Reverse(e.installed.and_then(|g| g.playtime_minutes))),
             Sort::Size => items.sort_by_key(|e| std::cmp::Reverse(e.installed.map(|g| g.size_on_disk))),
@@ -1268,14 +1312,6 @@ impl Library {
         let mut kinds: Vec<String> = apps.iter().map(|a| a.kind.clone()).filter(|k| !k.is_empty()).collect();
         kinds.sort();
         kinds.dedup();
-        let kind_label = |k: &str| match k {
-            "game" => t!("Games").to_string(),
-            "application" => t!("Software").to_string(),
-            "tool" => t!("Tools").to_string(),
-            "demo" => t!("Demos").to_string(),
-            "music" => t!("Soundtracks").to_string(),
-            other => other.to_string(),
-        };
         let genres: Vec<&(u32, &str)> = GENRES.iter().filter(|(g, _)| has_genre(*g)).collect();
         let features: Vec<&(u32, &str)> = FEATURES.iter().filter(|(c, _)| has_feature(*c)).collect();
         let play = [(0u8, t!("Ready to play")), (1, t!("Not installed")), (2, t!("Played")), (3, t!("Never played"))];
@@ -2073,6 +2109,18 @@ fn check_list(ui: &mut Ui, t: &Theme, title: &str, items: impl Iterator<Item = (
     hit
 }
 
+/// A kind of app as players know it.
+fn kind_label(k: &str) -> String {
+    match k {
+        "game" => t!("Games").to_string(),
+        "application" => t!("Software").to_string(),
+        "tool" => t!("Tools").to_string(),
+        "demo" => t!("Demos").to_string(),
+        "music" => t!("Soundtracks").to_string(),
+        other => other.to_string(),
+    }
+}
+
 /// Add `v` to the set, or take it out if it's there.
 fn toggle_set<T: Ord>(set: &mut BTreeSet<T>, v: Option<T>) {
     if let Some(v) = v
@@ -2404,7 +2452,7 @@ mod installed_first_tests {
     use super::*;
 
     fn game(app_id: AppId) -> InstalledGame {
-        InstalledGame { app_id, name: String::new(), install_dir: Default::default(), library: Default::default(), size_on_disk: 0, last_updated: None, last_update_bytes: None, last_played: None, playtime_minutes: None, state: model::InstallState::Installed }
+        InstalledGame { app_id, name: String::new(), install_dir: Default::default(), library: Default::default(), size_on_disk: 0, last_updated: None, last_update_bytes: None, update_at: None, update_bytes: None, last_played: None, playtime_minutes: None, state: model::InstallState::Installed }
     }
 
     #[test]
@@ -2442,7 +2490,7 @@ mod recent_tests {
 
     #[test]
     fn the_newest_of_every_source_counts() {
-        let game = |app_id, last_played| InstalledGame { app_id, name: String::new(), install_dir: Default::default(), library: Default::default(), size_on_disk: 0, last_updated: None, last_update_bytes: None, last_played, playtime_minutes: None, state: model::InstallState::Installed };
+        let game = |app_id, last_played| InstalledGame { app_id, name: String::new(), install_dir: Default::default(), library: Default::default(), size_on_disk: 0, last_updated: None, last_update_bytes: None, update_at: None, update_bytes: None, last_played, playtime_minutes: None, state: model::InstallState::Installed };
         let account = |app_id, last_played| model::PlayerGame { app_id, name: String::new(), playtime_minutes: 0, playtime_2weeks: 0, last_played, icon: None };
         let games = [game(1, Some(50)), game(2, Some(10)), game(3, None), game(4, None), game(5, Some(20))];
         // 2 was played on another PC since, 3 just now, 4 never.

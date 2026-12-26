@@ -18,6 +18,10 @@ pub fn fake_library() -> bool {
     fake_library_path().is_some()
 }
 
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
 pub fn events(local: &local::LocalState) -> Vec<Event> {
     const BASE: u64 = 76561197960265728;
     let me = BASE + 1;
@@ -38,6 +42,8 @@ pub fn events(local: &local::LocalState) -> Vec<Event> {
             1938090 => vec![1, 2, 22],
             _ => vec![2, 22],
         };
+        // When they came to the account, for "Date Added to Library".
+        a.added = now_secs().saturating_sub(86_400 * (3 + u64::from(a.app_id) % 97 * 6));
     }
 
     let friends = [

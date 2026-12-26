@@ -402,6 +402,8 @@ fn parse_manifest(path: &Path, lib: &Path) -> Result<Option<InstalledGame>> {
         size_on_disk: app.u64("SizeOnDisk").unwrap_or(0),
         last_updated: app.u64("LastUpdated").filter(|&t| t > 0),
         last_update_bytes: app.u64("BytesDownloaded").filter(|&b| b > 0),
+        update_at: app.u64("ScheduledAutoUpdate").filter(|&t| t > 0),
+        update_bytes: app.u64("BytesToDownload").filter(|&b| b > 0),
         last_played: app.u64("LastPlayed").filter(|&t| t > 0),
         playtime_minutes: None,
         state: InstallState::from_flags(app.u64("StateFlags").unwrap_or(0)),

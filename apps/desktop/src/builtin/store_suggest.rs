@@ -85,7 +85,7 @@ impl Store {
             }
         }
         let before = self.bar_query.clone();
-        let r = w::bar_search(ui, t, &mut self.bar_query, t!("Search the store"), width);
+        let r = if t.is_client(ui::theme::Area::Store) { self.client_search_field(ui, t) } else { w::bar_search(ui, t, &mut self.bar_query, t!("Search the store"), width) };
         if self.bar_query != before {
             self.suggest.sel = None;
             self.suggest.open = true;

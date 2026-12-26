@@ -10,6 +10,7 @@ use std::collections::HashMap;
 const API: &str = "https://api.steampowered.com";
 const VIDEO: &str = "https://video.akamai.steamstatic.com/store_trailers";
 const IMAGES: &str = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps";
+const ASSETS: &str = "https://shared.akamai.steamstatic.com/store_item_assets/";
 
 #[derive(Debug, Clone, Default)]
 pub struct Reviews {
@@ -40,6 +41,8 @@ pub struct BrowseInfo {
     pub content_descriptors: Vec<u32>,
     /// Languages with what each covers, Steam's order (English first).
     pub languages: Vec<Language>,
+    /// The upright capsule the store's front page shows (374x448).
+    pub upright: Option<String>,
 }
 
 /// One language a game supports.
@@ -80,7 +83,7 @@ impl StoreClient {
         let input = serde_json::json!({
             "ids": ids.iter().map(|id| serde_json::json!({ "appid": id })).collect::<Vec<_>>(),
             "context": { "language": self.language, "country_code": self.country.to_uppercase() },
-            "data_request": { "include_reviews": true, "include_tag_count": 12, "include_trailers": true, "include_supported_languages": true }
+            "data_request": { "include_reviews": true, "include_tag_count": 12, "include_trailers": true, "include_supported_languages": true, "include_assets": true }
         });
         let resp: Envelope<RawItems> = self
             .http
@@ -212,6 +215,13 @@ struct RawItem {
     content_descriptorids: Vec<u32>,
     #[serde(default)]
     supported_languages: Vec<RawLanguage>,
+    assets: Option<RawAssets>,
+}
+
+#[derive(Deserialize)]
+struct RawAssets {
+    asset_url_format: Option<String>,
+    hero_capsule: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -300,6 +310,7 @@ impl From<RawItem> for BrowseInfo {
             }),
             tags: r.tagids,
             trailers,
+            upright: r.assets.and_then(|a| Some(format!("{ASSETS}{}", a.asset_url_format?.replace("${FILENAME}", &a.hero_capsule?)))),
             content_descriptors: r.content_descriptorids,
             languages: {
                 let mut l: Vec<Language> = r

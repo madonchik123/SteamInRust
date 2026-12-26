@@ -249,10 +249,14 @@ pub fn set_fullscreen(ctx: &egui::Context, on: bool) {
     }
 }
 
+/// How much room the macOS traffic-light buttons take at the left of a
+/// title bar (none elsewhere).
+pub const TRAFFIC_LIGHTS: f32 = if MAC_FRAME { 72.0 } else { 0.0 };
+
 /// Room at the left of a title bar for the macOS traffic-light buttons.
 pub fn traffic_light_space(ui: &mut Ui) {
     if MAC_FRAME {
-        ui.add_space(72.0);
+        ui.add_space(TRAFFIC_LIGHTS);
     }
 }
 
@@ -277,6 +281,11 @@ pub fn toggle_maximized(ctx: &egui::Context) {
 /// Minimize, maximize/restore and close, right to left (call inside a
 /// right-to-left layout). `height` is the bar height.
 pub fn window_buttons(ui: &mut Ui, t: &Theme, height: f32, can_maximize: bool) {
+    window_buttons_sized(ui, t, vec2(46.0, height), can_maximize);
+}
+
+/// [`window_buttons`], each `size` big.
+pub fn window_buttons_sized(ui: &mut Ui, t: &Theme, size: Vec2, can_maximize: bool) {
     if system_frame() {
         return;
     }
@@ -285,24 +294,24 @@ pub fn window_buttons(ui: &mut Ui, t: &Theme, height: f32, can_maximize: bool) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let ctx = ui.ctx().clone();
-        if button(ui, t, icons::X, height, true).on_hover_text(i18n::tr_dyn("Close")).clicked() {
+        if button(ui, t, icons::X, size, true).on_hover_text(i18n::tr_dyn("Close")).clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
         if can_maximize {
             let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
             let (icon, tip) = if max { (icons::RESTORE, "Restore") } else { (icons::SQUARE, "Maximize") };
-            if button(ui, t, icon, height, false).on_hover_text(i18n::tr_dyn(tip)).clicked() {
+            if button(ui, t, icon, size, false).on_hover_text(i18n::tr_dyn(tip)).clicked() {
                 toggle_maximized(&ctx);
             }
         }
-        if button(ui, t, icons::MINUS, height, false).on_hover_text(i18n::tr_dyn("Minimize")).clicked() {
+        if button(ui, t, icons::MINUS, size, false).on_hover_text(i18n::tr_dyn("Minimize")).clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
         }
     });
 }
 
-fn button(ui: &mut Ui, t: &Theme, icon: &str, height: f32, close: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(46.0, height), Sense::click());
+fn button(ui: &mut Ui, t: &Theme, icon: &str, size: Vec2, close: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     // The theme's icon button, square and full height; close turns red.
     let c = &t.components.icon_button;
     let s = w::interact(ui, &resp, false);

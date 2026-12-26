@@ -27,6 +27,8 @@ pub(crate) mod files;
 pub(crate) mod themes;
 #[path = "profile_more.rs"]
 mod more;
+#[path = "profile_client.rs"]
+mod like_client;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum GameSort {
@@ -186,6 +188,11 @@ impl Extension for Profile {
             Sub::Wishlist => Here::Wishlist,
             Sub::Inventory => Here::Inventory,
             Sub::None | Sub::Edit => Here::Profile,
+        };
+        // Laid out like Steam's page, the boxes wear the profile's colors too.
+        let t = match &data.info {
+            Some(i) if t.is_client(ui::theme::Area::Profile) => themes::themed(&t, &i.theme).unwrap_or(t),
+            _ => t,
         };
         // The links swap only this column; comments stay under it.
         let go = frame(ui, &t, &data, here, false, |ui| {
@@ -394,6 +401,9 @@ pub(crate) fn frame(ui: &mut Ui, t: &Theme, d: &FrameData, here: Here, embedded:
     let steam_theme = d.info.as_ref().filter(|i| !i.theme.is_empty()).and_then(|i| themes::get(&i.theme));
     let themed = d.info.as_ref().and_then(|i| themes::themed(t, &i.theme));
     let t = themed.as_ref().unwrap_or(t);
+    if t.is_client(ui::theme::Area::Profile) {
+        return like_client::frame(ui, t, d, here, embedded, main);
+    }
     let full = if embedded { ui.clip_rect() } else { ui.max_rect() };
     // The profile's own background from Steam (a picture they chose), or the theme's.
     let painted = d.info.as_ref().is_some_and(|i| paint_profile_background(ui, t, full, i.background.as_deref(), i.background_video.as_deref(), i.background_full));
@@ -715,6 +725,9 @@ fn friend_row(ui: &mut Ui, t: &Theme, p: &Persona) -> egui::Response {
 
 /// A titled box in the main column ("Recent Activity", "Comments").
 pub(crate) fn section<R>(ui: &mut Ui, t: &Theme, title: &str, note: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if t.is_client(ui::theme::Area::Profile) {
+        return like_client::section(ui, t, title, note, add);
+    }
     w::titled_box(ui, t, &t.components.profile_box, title, note, |ui| {
         ui.spacing_mut().item_spacing.y = t.spacing.sm + 3.0;
         add(ui)
@@ -857,18 +870,31 @@ impl Profile {
         section(ui, t, t!("Game collection"), "", |ui| {
             inset(ui, t, |ui| {
                 ui.spacing_mut().item_spacing.y = t.spacing.md + 1.0;
-                ui.horizontal_top(|ui| {
-                    let each = ui.available_width() / stats.len().max(4) as f32;
-                    ui.add_space(((ui.available_width() - each * stats.len() as f32) / 2.0).max(0.0));
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    for (value, label) in &stats {
-                        ui.allocate_ui_with_layout(vec2(each, 0.0), Layout::top_down(Align::Center), |ui| {
-                            ui.set_width(each);
-                            ui.label(w::heading_m(t, value, t.text));
-                            ui.label(w::body_l(t, label, t.text_dim));
-                        });
-                    }
-                });
+                if t.is_client(ui::theme::Area::Profile) {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(t.px(43.0), t.px(4.0));
+                        for (value, label) in &stats {
+                            ui.vertical(|ui| {
+                                let value = value.parse().map(super::store::thousands).unwrap_or_else(|_| value.clone());
+                                ui.label(w::text(value, t.px(32.0), t.on_accent));
+                                ui.label(w::text(label, t.px(16.0), t.text_dim));
+                            });
+                        }
+                    });
+                } else {
+                    ui.horizontal_top(|ui| {
+                        let each = ui.available_width() / stats.len().max(4) as f32;
+                        ui.add_space(((ui.available_width() - each * stats.len() as f32) / 2.0).max(0.0));
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        for (value, label) in &stats {
+                            ui.allocate_ui_with_layout(vec2(each, 0.0), Layout::top_down(Align::Center), |ui| {
+                                ui.set_width(each);
+                                ui.label(w::heading_m(t, value, t.text));
+                                ui.label(w::body_l(t, label, t.text_dim));
+                            });
+                        }
+                    });
+                }
                 let gap = t.spacing.md;
                 let tile_w = (ui.available_width() - gap * 4.0) / 5.0;
                 for row in games.chunks(5).take(2) {

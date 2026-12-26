@@ -2008,10 +2008,11 @@ impl Online {
                     .iter()
                     .map(|l| (l.package_id(), l.access_token()))
                     .collect();
+                let dates = list.licenses.iter().map(|l| (l.package_id(), u64::from(l.time_created()))).collect();
                 sink(Event::Licenses { count: licenses.len() });
                 let (conn, tx, sink) = (self.conn.clone(), apps_tx.clone(), sink.clone());
                 tokio::spawn(async move {
-                    match pics::resolve(&conn, &licenses).await {
+                    match pics::resolve(&conn, &licenses, &dates).await {
                         Ok(apps) => {
                             let _ = tx.send(apps);
                         }

@@ -8,7 +8,7 @@
 //! falls back to the default theme with a warning in the log; the app never
 //! stops over a theme.
 
-use crate::theme::{Assets, Fill, Theme};
+use crate::theme::{Areas, Assets, Fill, Theme};
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -18,6 +18,9 @@ use std::sync::{Arc, OnceLock};
 /// The theme new users get.
 pub const DEFAULT_ID: &str = "steaminrust";
 
+/// The built-in theme laid out and colored like the official client.
+pub const CLIENT_ID: &str = "client";
+
 /// A built-in package: its id and files (`theme.toml` first).
 struct Builtin {
     id: &'static str,
@@ -26,6 +29,7 @@ struct Builtin {
 
 const BUILTINS: &[Builtin] = &[
     Builtin { id: "steaminrust", files: &[("theme.toml", include_bytes!("../themes/steaminrust/theme.toml"))] },
+    Builtin { id: CLIENT_ID, files: &[("theme.toml", include_bytes!("../themes/client/theme.toml"))] },
     Builtin { id: "classic", files: &[("theme.toml", include_bytes!("../themes/classic/theme.toml"))] },
     Builtin { id: "aurora", files: &[("theme.toml", include_bytes!("../themes/aurora/theme.toml"))] },
     Builtin { id: "blue", files: &[("theme.toml", include_bytes!("../themes/blue/theme.toml"))] },
@@ -160,7 +164,7 @@ fn referenced_files(t: &Theme) -> Vec<String> {
             out.push(image.clone());
         }
     };
-    for f in [&t.backgrounds.page, &t.backgrounds.store, &t.backgrounds.library, &t.backgrounds.community, &t.backgrounds.profile] {
+    for f in [&t.backgrounds.page, &t.backgrounds.store, &t.backgrounds.library, &t.backgrounds.community, &t.backgrounds.profile].into_iter().chain(&t.backgrounds.downloads) {
         fill(f);
     }
     for (_, c) in t.components.all() {
@@ -258,6 +262,8 @@ pub struct ThemeChoice {
     pub accent_2: Option<Color32>,
     /// The large corner radius; the small one follows in proportion.
     pub radius: Option<u8>,
+    /// How each area is arranged, where it's not what the theme says.
+    pub areas: Option<Areas>,
 }
 
 /// The theme for a choice: the built-in theme (the default if it's
@@ -273,7 +279,7 @@ pub fn resolve(choice: &ThemeChoice) -> Theme {
     t
 }
 
-/// Put the user's accent colors and roundness on a theme.
+/// Put the user's accent colors, roundness and arrangement on a theme.
 pub fn apply_overrides(t: &mut Theme, choice: &ThemeChoice) {
     if let Some(c) = choice.accent {
         t.tokens.accent = c;
@@ -285,6 +291,9 @@ pub fn apply_overrides(t: &mut Theme, choice: &ThemeChoice) {
         let (large, small) = (t.tokens.radius.max(1) as f32, t.tokens.radius_small as f32);
         t.tokens.radius_small = (small * r as f32 / large).round() as u8;
         t.tokens.radius = r;
+    }
+    if let Some(a) = choice.areas {
+        t.layout.areas = a;
     }
 }
 
@@ -298,6 +307,7 @@ pub fn choice_for(t: &Theme) -> ThemeChoice {
         accent: differs(t.accent, base.as_ref().map(|b| b.accent)),
         accent_2: differs(t.accent_2, base.as_ref().map(|b| b.accent_2)),
         radius: (Some(t.radius) != base.as_ref().map(|b| b.radius)).then_some(t.radius),
+        areas: (Some(t.layout.areas) != base.as_ref().map(|b| b.layout.areas)).then_some(t.layout.areas),
     }
 }
 
@@ -521,9 +531,57 @@ mod tests {
         assert_eq!(back.accent, Color32::from_rgb(1, 2, 3));
         assert_eq!(back.radius, 6);
         assert_eq!(back.radius_small, 4);
+        assert_eq!(choice.areas, None);
         // Saved settings from before theme packages.
         let old = LegacyTheme { name: "Aurora".into(), accent: builtin("aurora").unwrap().accent, accent_2: Color32::TRANSPARENT, radius: 0 };
         assert_eq!(old.to_choice(), ThemeChoice { id: "aurora".into(), ..Default::default() });
+    }
+}
+
+#[cfg(test)]
+mod area_tests {
+    use super::*;
+    use crate::theme::{Area, Arrangement};
+
+    #[test]
+    fn only_the_client_theme_is_laid_out_like_the_client() {
+        for t in builtins() {
+            let want = if t.id == CLIENT_ID { Arrangement::Client } else { Arrangement::App };
+            assert_eq!(t.layout.areas, Areas::all(want), "{}", t.id);
+        }
+    }
+
+    #[test]
+    fn an_area_can_go_back_on_its_own_and_is_remembered() {
+        let mut t = builtin(CLIENT_ID).unwrap();
+        t.layout.areas.set(Area::Store, Arrangement::App);
+        let choice = choice_for(&t);
+        // Through the saved settings and back.
+        let saved: ThemeChoice = toml::from_str(&toml::to_string(&choice).unwrap()).unwrap();
+        assert_eq!(saved, choice);
+        let back = resolve(&saved);
+        assert!(!back.is_client(Area::Store));
+        for a in Area::ALL.into_iter().filter(|a| *a != Area::Store) {
+            assert!(back.is_client(a), "{a:?} changed too");
+        }
+        // Set back by hand: nothing left to remember.
+        let mut t = back;
+        t.layout.areas.set(Area::Store, Arrangement::Client);
+        assert_eq!(choice_for(&t), ThemeChoice { id: CLIENT_ID.into(), ..Default::default() });
+    }
+
+    #[test]
+    fn settings_saved_before_areas_still_load() {
+        let old: ThemeChoice = toml::from_str("id = \"classic\"\nradius = 6\n").unwrap();
+        assert_eq!(old.areas, None);
+        assert_eq!(resolve(&old).layout.areas, Areas::default());
+    }
+
+    #[test]
+    fn client_pixels_ignore_the_theme_scale() {
+        for t in builtins() {
+            assert!((t.px(100.0) * t.layout.scale - 100.0).abs() < 0.01, "{}", t.id);
+        }
     }
 }
 

@@ -303,7 +303,7 @@ fn volume_slider(ui: &mut Ui, value: &mut f32) -> bool {
 
 /// Settings > Friends & Chat: microphone, speakers, volumes, push-to-talk.
 pub(crate) fn settings(ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
-    use crate::builtin::settings::{group, row};
+    use crate::builtin::settings::{group, row, switch_row};
     let asked = egui::Id::unique("voice-devices-asked");
     if !ui.data(|d| d.get_temp::<bool>(asked).unwrap_or(false)) {
         ui.data_mut(|d| d.insert_temp(asked, true));
@@ -331,9 +331,7 @@ pub(crate) fn settings(ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
         row(ui, t, t!("Speakers or headphones"), "", |ui| changed |= w::select(ui, t, &mut s.output, &output_options, width), |_| {});
         row(ui, t, t!("Microphone volume"), "", |ui| changed |= volume_slider(ui, &mut s.input_volume), |_| {});
         row(ui, t, t!("Voice volume"), t!("How loud other people are, all together"), |ui| changed |= volume_slider(ui, &mut s.output_volume), |_| {});
-        row(ui, t, t!("Push to talk"), "", |ui| changed |= w::toggle(ui, t, &mut s.push_to_talk).changed(), |ui| {
-            ui.add(egui::Label::new(w::body_m(t, t!("Others hear you only while you hold the key, even when another app is in front"), t.text_dim)).wrap());
-        });
+        changed |= switch_row(ui, t, t!("Push to talk"), t!("Others hear you only while you hold the key, even when another app is in front"), &mut s.push_to_talk);
         if s.push_to_talk {
             let waiting = ui.data(|d| d.get_temp::<bool>(capturing).unwrap_or(false));
             row(

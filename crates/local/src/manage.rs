@@ -417,7 +417,7 @@ mod tests {
             last_played: None,
             playtime_minutes: None,
             state: model::InstallState::Installed,
-            last_update_bytes: None,
+            last_update_bytes: None, update_at: None, update_bytes: None,
         };
         assert_eq!(workshop_size(&g), 3);
         uninstall(&g).unwrap();
@@ -444,7 +444,7 @@ mod tests {
             last_played: None,
             playtime_minutes: None,
             state: model::InstallState::Installed,
-            last_update_bytes: None,
+            last_update_bytes: None, update_at: None, update_bytes: None,
         };
         assert!(uninstall(&g).is_err());
     }
@@ -472,7 +472,7 @@ mod tests {
                 last_played: None,
                 playtime_minutes: None,
                 state: model::InstallState::Installed,
-                last_update_bytes: None,
+                last_update_bytes: None, update_at: None, update_bytes: None,
             };
             assert!(uninstall(&g).is_err(), "accepted {bad_dir:?}");
             assert!(save.exists(), "deleted steamapps/compatdata via {bad_dir:?}!");
@@ -504,7 +504,7 @@ mod tests {
                 last_played: None,
                 playtime_minutes: None,
                 state: model::InstallState::Installed,
-                last_update_bytes: None,
+                last_update_bytes: None, update_at: None, update_bytes: None,
             };
             uninstall(&g).unwrap();
             assert!(victim.exists(), "uninstall followed symlink and deleted target!");
