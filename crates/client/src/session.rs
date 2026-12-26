@@ -267,6 +267,7 @@ async fn session(login: Login, cmds: &mut Cmds, sink: &Sink, next: &mut Option<C
                 steam_id: tokens.steam_id,
                 persona_name: String::new(),
                 avatar_hash: None,
+                status: None,
                 refresh_token: tokens.refresh_token,
                 guard_data: tokens.guard_data,
             }
@@ -283,6 +284,7 @@ async fn session(login: Login, cmds: &mut Cmds, sink: &Sink, next: &mut Option<C
                 steam_id: tokens.steam_id,
                 persona_name: String::new(),
                 avatar_hash: None,
+                status: None,
                 refresh_token: tokens.refresh_token,
                 guard_data: tokens.guard_data,
             }
@@ -451,7 +453,8 @@ struct Online {
     /// When Steam last sent anything (to spot a connection gone silent).
     last_rx: std::time::Instant,
     probing: bool,
-    /// The status the player chose (set again after reconnecting).
+    /// The status the player chose (set again after reconnecting, and saved
+    /// with the account for the next start).
     persona_state: PersonaState,
     /// Games running while not connected: (start, in offline mode).
     unconnected_play: HashMap<AppId, (u64, bool)>,
@@ -575,7 +578,8 @@ async fn online(
         generation: 0,
         last_rx: std::time::Instant::now(),
         probing: false,
-        persona_state: PersonaState::Online,
+        // Read from the file: a password or QR sign-in's `account` has no status.
+        persona_state: store::find(&account.account_name).and_then(|a| a.status).unwrap_or(PersonaState::Online),
         unconnected_play: HashMap::new(),
         auto_paused: false,
         cache_dirty: false,
@@ -729,6 +733,7 @@ async fn online(
                 }
                 Some(Command::SetPersonaState(s)) => {
                     st.persona_state = s;
+                    store::update(&st.account, |a| a.status = Some(s));
                     let _ = set_persona(&conn, s);
                 }
                 Some(Command::JoinRunningGame { app_id, friend, connect }) => {
@@ -2777,7 +2782,7 @@ impl Online {
     }
 
     fn activate_key(&self, key: String, sink: &Sink) {
-        let (conn, sink) = (self.conn.clone(), sink.clone());
+        let (conn, sink, status) = (self.conn.clone(), sink.clone(), self.persona_state);
         tokio::spawn(async move {
             let req = CStoreRegisterCdKeyRequest {
                 activation_code: Some(key.trim().to_string()),
@@ -2801,6 +2806,9 @@ impl Online {
                 }
                 Err(e) => Err(e.to_string()),
             };
+            if result.is_ok() {
+                let _ = set_persona(&conn, status);
+            }
             sink(Event::KeyActivated(result));
         });
     }

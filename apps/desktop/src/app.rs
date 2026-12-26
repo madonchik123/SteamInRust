@@ -699,9 +699,6 @@ impl SteamApp {
                         a.busy = false;
                         a.result = Some(r.clone());
                     }
-                    if r.is_ok() {
-                        self.client.send(Command::SetPersonaState(self.state.me().map(|m| m.state).unwrap_or(model::PersonaState::Online)));
-                    }
                 }
                 _ => {}
             }
