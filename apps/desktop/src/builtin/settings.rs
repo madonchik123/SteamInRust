@@ -9,6 +9,9 @@ use extensions::{Action, Ctx, Extension, Manifest, PageSpec};
 use model::ProfilePrivacy;
 use ui::{Theme, icons, widgets as w};
 
+#[path = "settings_client.rs"]
+mod like_client;
+
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Section {
     #[default]
@@ -104,6 +107,8 @@ pub struct AppFlags {
     pub overlay_hotkey: String,
     /// The key that takes a screenshot in a game (`"F12"`).
     pub screenshot_hotkey: String,
+    /// The look before the current theme was picked (only read here).
+    pub previous_skin: Option<ui::ThemeChoice>,
 }
 
 pub type SharedFlags = std::sync::Arc<std::sync::Mutex<AppFlags>>;
@@ -165,6 +170,7 @@ impl Extension for Settings {
             Some("about") => self.section = Section::About,
             Some("ingame") => self.section = Section::Overlay,
             Some("wallet") => self.section = Section::Wallet,
+            Some("store") => self.section = Section::Store,
             Some("notifications") => self.section = Section::Notifications,
             Some("voice") => self.section = Section::Friends,
             Some(a @ ("history" | "licenses" | "account-details")) => {
@@ -203,6 +209,10 @@ impl Extension for Settings {
             t!("Settings"),
             |_| {},
             |ui| {
+                if t.is_client(ui::theme::Area::Settings) {
+                    pick = client_nav(ui, &t, &mut search, current);
+                    return;
+                }
                 let width = ui.available_width();
                 w::search(ui, &t, &mut search, t!("Search settings…"), width);
                 ui.add_space(t.spacing.sm + 2.0);
@@ -225,35 +235,40 @@ impl Extension for Settings {
                     }
                 }
             },
-            |ui| match self.section {
-                Section::Account | Section::Wallet if self.acct.view != Default::default() => self.acct.show(ui, &t, ctx),
-                Section::Account => self.account(ui, &t, ctx),
-                Section::Wallet => wallet(ui, &t, ctx, &mut self.acct),
-                Section::Friends => friends_chat(ui, &t, ctx),
-                Section::Family => group(ui, &t, t!("Family"), |ui| self.acct.family(ui, &t, ctx)),
-                Section::Security => security(ui, &t, ctx, &mut self.acct),
-                Section::Privacy => self.privacy(ui, &t, ctx),
-                Section::Notifications => notifications(ui, &t, &self.flags),
-                Section::Library => library(ui, &t, ctx),
-                Section::Downloads => downloads(ui, &t, ctx, &self.flags),
-                Section::Compatibility => compatibility(ui, &t),
-                Section::Cloud => cloud(ui, &t, &self.flags),
-                Section::Accessibility => accessibility(ui, &t, ctx, &self.flags),
-                Section::Appearance => self.appearance(ui, &t, ctx),
-                Section::Language => language(ui, &t, ctx),
-                Section::Plugins => group(ui, &t, t!("Plugins"), |ui| {
-                    ui.label(w::body_m(&t, t!("Scripts you install yourself. Each one runs in a sandbox and only gets the permissions you approve."), t.text_dim));
-                    ui.add_space(t.spacing.md);
-                    ctx.settings_for("plugins", ui);
-                }),
-                Section::Interface => interface(ui, &t, ctx, &self.flags, &mut self.handler),
-                Section::Store => group(ui, &t, t!("Store Preferences"), |ui| {
-                    ctx.settings_for("store", ui);
-                }),
-                Section::Overlay => overlay(ui, &t, ctx, &self.flags),
-                Section::Controller => controller_section(ui, &t, &self.controller_fw),
-                Section::Folders => folders(ui, &t, ctx),
-                Section::About => about(ui, &t),
+            |ui| {
+                if let Some((_, en, _)) = like_client::SECTIONS.iter().flatten().find(|(s, ..)| *s == current) {
+                    page_title(ui, &t, &i18n::tr_dyn(en));
+                }
+                match self.section {
+                    Section::Account | Section::Wallet if self.acct.view != Default::default() => self.acct.show(ui, &t, ctx),
+                    Section::Account => self.account(ui, &t, ctx),
+                    Section::Wallet => wallet(ui, &t, ctx, &mut self.acct),
+                    Section::Friends => friends_chat(ui, &t, ctx),
+                    Section::Family => group(ui, &t, t!("Family"), |ui| self.acct.family(ui, &t, ctx)),
+                    Section::Security => security(ui, &t, ctx, &mut self.acct),
+                    Section::Privacy => self.privacy(ui, &t, ctx),
+                    Section::Notifications => notifications(ui, &t, &self.flags),
+                    Section::Library => library(ui, &t, ctx),
+                    Section::Downloads => downloads(ui, &t, ctx, &self.flags),
+                    Section::Compatibility => compatibility(ui, &t),
+                    Section::Cloud => cloud(ui, &t, &self.flags),
+                    Section::Accessibility => accessibility(ui, &t, ctx, &self.flags),
+                    Section::Appearance => self.appearance(ui, &t, ctx),
+                    Section::Language => language(ui, &t, ctx),
+                    Section::Plugins => group(ui, &t, t!("Plugins"), |ui| {
+                        ui.label(w::body_m(&t, t!("Scripts you install yourself. Each one runs in a sandbox and only gets the permissions you approve."), t.text_dim));
+                        ui.add_space(t.spacing.md);
+                        ctx.settings_for("plugins", ui);
+                    }),
+                    Section::Interface => interface(ui, &t, ctx, &self.flags, &mut self.handler),
+                    Section::Store => group(ui, &t, t!("Store Preferences"), |ui| {
+                        ctx.settings_for("store", ui);
+                    }),
+                    Section::Overlay => overlay(ui, &t, ctx, &self.flags),
+                    Section::Controller => controller_section(ui, &t, &self.controller_fw),
+                    Section::Folders => folders(ui, &t, ctx),
+                    Section::About => about(ui, &t),
+                }
             },
         );
         self.search = search;
@@ -269,9 +284,42 @@ impl Extension for Settings {
 
 // ---------- the layout (shared with Profile Settings) ----------
 
+/// The sections as the official client lists them; the one that was picked.
+fn client_nav(ui: &mut Ui, t: &Theme, search: &mut String, current: Section) -> Option<Section> {
+    let mut pick = None;
+    like_client::search(ui, t, search);
+    let q = search.trim().to_lowercase();
+    for entry in like_client::SECTIONS {
+        match entry {
+            None if q.is_empty() => nav_divider(ui, t),
+            None => {}
+            // Steam Play is for the Mac only.
+            Some((Section::Compatibility, ..)) if !client::compat::SUPPORTED => {}
+            Some((s, en, icon)) => {
+                let label = i18n::tr_dyn(en);
+                if (q.is_empty() || label.to_lowercase().contains(&q) || en.to_lowercase().contains(&q)) && like_client::nav_item(ui, t, Some(icon), &label, current == s).clicked() {
+                    pick = Some(s);
+                }
+            }
+        }
+    }
+    pick
+}
+
+/// The open section's name above its settings, where the arrangement has
+/// one (the official client's; the app's own names the groups only).
+pub(crate) fn page_title(ui: &mut Ui, t: &Theme, title: &str) {
+    if t.is_client(ui::theme::Area::Settings) {
+        like_client::page_title(ui, t, title);
+    }
+}
+
 /// The settings layout: the title (with `right` at its far end), the
 /// section column (`nav`) on the left, and the groups (`body`) beside it.
 pub(crate) fn layout(ui: &mut Ui, t: &Theme, title: &str, right: impl FnOnce(&mut Ui), nav: impl FnOnce(&mut Ui), body: impl FnOnce(&mut Ui)) {
+    if t.is_client(ui::theme::Area::Settings) {
+        return like_client::layout(ui, t, title, right, nav, body);
+    }
     w::paint_background(ui, t, ui.max_rect(), "page");
     egui::ScrollArea::vertical().id_salt(("settings-layout", title)).auto_shrink([false, false]).show(ui, |ui| {
         ui.add_space(t.spacing.xl + t.spacing.xl + t.spacing.sm);
@@ -307,17 +355,26 @@ pub(crate) fn layout(ui: &mut Ui, t: &Theme, title: &str, right: impl FnOnce(&mu
 
 /// A section in the left column.
 pub(crate) fn nav_item(ui: &mut Ui, t: &Theme, label: &str, selected: bool) -> egui::Response {
+    if t.is_client(ui::theme::Area::Settings) {
+        return like_client::nav_item(ui, t, None, label, selected);
+    }
     w::list_row(ui, t, &t.components.settings_nav_item, None, label, "", None, selected)
 }
 
 /// The line between groups of sections.
 pub(crate) fn nav_divider(ui: &mut Ui, t: &Theme) {
+    if t.is_client(ui::theme::Area::Settings) {
+        return like_client::nav_divider(ui, t);
+    }
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().hline(r.x_range(), r.center().y, egui::Stroke::new(1.0, t.surface_hover));
 }
 
 /// A group of settings ("Profile", "Contact Info").
 pub(crate) fn group<R>(ui: &mut Ui, t: &Theme, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if t.is_client(ui::theme::Area::Settings) {
+        return like_client::group(ui, t, title, add);
+    }
     w::titled_box(ui, t, &t.components.settings_group, title, "", |ui| {
         ui.spacing_mut().item_spacing.y = t.spacing.md - 1.0;
         if !title.is_empty() {
@@ -335,6 +392,12 @@ fn label_w(ui: &Ui) -> f32 {
 /// One setting: its name (with an "i" explaining it), its value, then
 /// buttons or notes. `value` and `rest` draw left to right.
 pub(crate) fn row(ui: &mut Ui, t: &Theme, label: &str, tip: &str, value: impl FnOnce(&mut Ui), rest: impl FnOnce(&mut Ui)) {
+    if t.is_client(ui::theme::Area::Settings) {
+        return like_client::row(ui, t, label, tip, None, |ui| {
+            value(ui);
+            rest(ui);
+        });
+    }
     row_sized(ui, t, label, tip, 0.0, value, rest);
 }
 
@@ -397,6 +460,14 @@ pub(crate) fn row_sized(ui: &mut Ui, t: &Theme, label: &str, tip: &str, wanted: 
 /// button; true when the button is pressed.
 pub(crate) fn text_row(ui: &mut Ui, t: &Theme, label: &str, tip: &str, value: &str, color: egui::Color32, button: Option<&str>) -> bool {
     let mut clicked = false;
+    if t.is_client(ui::theme::Area::Settings) {
+        like_client::row(ui, t, label, tip, Some((value, color)), |ui| {
+            if let Some(b) = button {
+                clicked = like_client::button(ui, t, b);
+            }
+        });
+        return clicked;
+    }
     let wanted = ui.painter().layout_no_wrap(value.to_string(), t.typography.body_l.font(), color).size().x + 2.0;
     row_sized(
         ui,
@@ -418,12 +489,19 @@ pub(crate) fn text_row(ui: &mut Ui, t: &Theme, label: &str, tip: &str, value: &s
 
 /// The design's secondary button in settings rows.
 pub(crate) fn secondary(ui: &mut Ui, t: &Theme, label: &str) -> bool {
+    if t.is_client(ui::theme::Area::Settings) {
+        return like_client::button(ui, t, label);
+    }
     w::button(ui, t, None, label, w::Kind::Secondary, w::Size::Md).clicked()
 }
 
 /// A switch with a note after it.
-fn switch_row(ui: &mut Ui, t: &Theme, label: &str, note: &str, value: &mut bool) -> bool {
+pub(crate) fn switch_row(ui: &mut Ui, t: &Theme, label: &str, note: &str, value: &mut bool) -> bool {
     let mut changed = false;
+    if t.is_client(ui::theme::Area::Settings) {
+        like_client::row(ui, t, label, note, None, |ui| changed = w::toggle(ui, t, value).changed());
+        return changed;
+    }
     row(
         ui,
         t,
@@ -548,6 +626,16 @@ impl Settings {
     /// danger zone.
     fn account(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
         use super::settings_account::AccountView;
+        if t.is_client(ui::theme::Area::Settings) {
+            self.acct.ask_security(ctx);
+            ask_vac(ctx);
+            match like_client::account(ui, t, ctx, &mut self.reveal_account) {
+                Some(like_client::Pick::Privacy) => self.section = Section::Privacy,
+                Some(like_client::Pick::Details) => self.acct.open(AccountView::Details),
+                None => {}
+            }
+            return;
+        }
         let me = ctx.state.persona(ctx.state.steam_id);
         let name = if ctx.state.persona_name.is_empty() { me.name.clone() } else { ctx.state.persona_name.clone() };
         let reveal = &mut self.reveal_account;
@@ -632,11 +720,7 @@ impl Settings {
             }
         });
         group(ui, t, t!("VAC"), |ui| {
-            // The VAC status comes with your profile: ask for it once.
-            static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if !ctx.state.profiles.contains_key(&ctx.state.steam_id) && !ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                ctx.send(Command::LoadProfile { steam_id: ctx.state.steam_id });
-            }
+            ask_vac(ctx);
             let (vac, color) = match ctx.state.profiles.get(&ctx.state.steam_id) {
                 Some(p) if p.vac_banned => (t!("VAC bans on record").to_string(), t.danger),
                 Some(_) => (t!("No VAC bans on this account").to_string(), t.text),
@@ -706,8 +790,9 @@ impl Settings {
                 }
             });
             if let Some(mut preset) = pick {
-                // Keep the user's own colors and roundness on the new theme.
-                let mine = ui::themes::choice_for(t);
+                // Keep the user's own colors and roundness on the new theme;
+                // how its areas are laid out is the theme's own.
+                let mine = ui::ThemeChoice { areas: None, ..ui::themes::choice_for(t) };
                 ui::themes::apply_overrides(&mut preset, &mine);
                 ctx.act(Action::SetTheme(preset));
             }
@@ -738,6 +823,7 @@ impl Settings {
         }
         let mut theme = t.clone();
         let mine = ui::themes::choice_for(t);
+        self.arrangement(ui, t, &mut theme);
         group(ui, t, t!("Colors"), |ui| {
             row(ui, t, t!("Accent color"), t!("Links, the open section and focus."), |ui| {
                 ui.color_edit_button_srgba(&mut theme.accent);
@@ -752,7 +838,7 @@ impl Settings {
                 row(ui, t, "", "", |ui| {
                     if secondary(ui, t, t!("Use the theme's colors")) {
                         if let Some(base) = ui::themes::find(&t.id) {
-                            theme = base;
+                            theme.tokens = base.tokens;
                         }
                     }
                 }, |_| {});
@@ -786,6 +872,60 @@ impl Settings {
                 }
             }
         });
+    }
+}
+
+impl Settings {
+    /// How each part of the app is laid out: like the official client or
+    /// SteamInRust's own way, all at once or one by one; and the way back to
+    /// the look before this theme.
+    fn arrangement(&self, ui: &mut Ui, t: &Theme, theme: &mut Theme) {
+        use ui::theme::{Area, Areas, Arrangement};
+        let previous = self.flags.lock().unwrap().previous_skin.clone().filter(|p| p.id != t.id);
+        group(ui, t, t!("Layout"), |ui| {
+            ui.add(egui::Label::new(w::body_m(t, t!("Lay the whole app out like Steam, or keep SteamInRust's own layout for some parts. Colors stay the theme's."), t.text_dim)).wrap());
+            ui.add_space(t.spacing.sm);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(t.spacing.sm, t.spacing.sm);
+                for (label, a) in [(t!("Everything like Steam"), Arrangement::Client), (t!("Everything SteamInRust"), Arrangement::App)] {
+                    let all = Areas::all(a);
+                    let kind = if t.layout.areas == all { w::Kind::Primary } else { w::Kind::Secondary };
+                    if w::button(ui, t, None, label, kind, w::Size::Md).clicked() {
+                        theme.layout.areas = all;
+                    }
+                }
+                if let Some(back) = previous.as_ref().and_then(|p| ui::themes::find(&p.id).map(|_| ui::themes::resolve(p)))
+                    && w::button(ui, t, Some(icons::BACK), &t!("Back to the previous look ({name})", name = back.name), w::Kind::Secondary, w::Size::Md).clicked()
+                {
+                    *theme = back;
+                }
+            });
+            ui.add_space(t.spacing.sm);
+            for (area, name, tip) in [
+                (Area::Header, t!("Header"), t!("Menus, sections, notifications and account at the top.")),
+                (Area::Footer, t!("Bottom bar"), t!("Add a Game, downloads and Friends & Chat. SteamInRust's own layout has it in some themes only.")),
+                (Area::Library, t!("Library"), t!("The game list and the library's home.")),
+                (Area::Downloads, t!("Downloads"), ""),
+                (Area::Store, t!("Store"), t!("The bar at the top and the front page.")),
+                (Area::Profile, t!("Profile"), ""),
+                (Area::Settings, t!("Settings"), ""),
+            ] {
+                let mut a = theme.layout.areas.get(area);
+                row(ui, t, name, tip, |ui| {
+                    if w::segmented(ui, t, &mut a, &[(Arrangement::Client, t!("Like Steam")), (Arrangement::App, "SteamInRust")]) {
+                        theme.layout.areas.set(area, a);
+                    }
+                }, |_| {});
+            }
+        });
+    }
+}
+
+/// The VAC status comes with your profile: ask for it once.
+fn ask_vac(ctx: &mut Ctx) {
+    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !ctx.state.profiles.contains_key(&ctx.state.steam_id) && !ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        ctx.send(Command::LoadProfile { steam_id: ctx.state.steam_id });
     }
 }
 
@@ -965,7 +1105,7 @@ fn downloads(ui: &mut Ui, t: &Theme, ctx: &mut Ctx, flags: &SharedFlags) {
     group(ui, t, t!("Downloads"), |ui| {
         switch_row(ui, t, t!("Automatic updates"), t!("Keep installed games up to date. Turn off to update only when you choose (or when you launch a game)."), &mut f.auto_updates);
         if text_row(ui, t, t!("Download region, speed limit, schedule"), "", "", t.text_dim, Some(t!("Open download settings"))) {
-            ctx.navigate("downloads", None);
+            ctx.navigate("downloads", Some("settings".into()));
         }
     });
     *flags.lock().unwrap() = f;
@@ -1143,7 +1283,7 @@ fn overlay(ui: &mut Ui, t: &Theme, ctx: &mut Ctx, flags: &SharedFlags) {
             },
             |ui| {
                 let label = if capturing { t!("Cancel") } else { t!("Change") };
-                if w::button(ui, t, None, label, w::Kind::Secondary, w::Size::Md).clicked() {
+                if secondary(ui, t, label) {
                     set_capturing(ui, "overlay", !capturing);
                 }
             },
@@ -1183,7 +1323,7 @@ fn overlay(ui: &mut Ui, t: &Theme, ctx: &mut Ctx, flags: &SharedFlags) {
             },
             |ui| {
                 let label = if capturing { t!("Cancel") } else { t!("Change") };
-                if w::button(ui, t, None, label, w::Kind::Secondary, w::Size::Md).clicked() {
+                if secondary(ui, t, label) {
                     set_capturing(ui, "screenshot", !capturing);
                 }
             },

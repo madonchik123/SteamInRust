@@ -95,6 +95,9 @@ pub struct Prefs {
     /// The one-time "try the new look" question has been answered (or
     /// wasn't needed: a new install starts on the new look).
     pub new_look_offered: bool,
+    /// The look before the current theme was picked, to go back to it from
+    /// Settings → Appearance.
+    pub previous_skin: Option<ui::ThemeChoice>,
     /// The in-game FPS counter's corner (or off).
     pub fps_corner: crate::builtin::settings::FpsCorner,
 }
@@ -138,6 +141,16 @@ impl Prefs {
         }
         if self.skin.id == ui::themes::DEFAULT_ID {
             self.new_look_offered = true;
+        }
+        self.theme = ui::themes::resolve(&self.skin);
+    }
+
+    /// Use a look. Going to another theme remembers the one before.
+    pub fn pick_skin(&mut self, skin: ui::ThemeChoice) {
+        if skin.id != self.skin.id {
+            self.previous_skin = Some(std::mem::replace(&mut self.skin, skin));
+        } else {
+            self.skin = skin;
         }
         self.theme = ui::themes::resolve(&self.skin);
     }
@@ -201,6 +214,7 @@ impl Default for Prefs {
             tray_icon: ui::brand::Logo::default(),
             show_in_dock: true,
             new_look_offered: false,
+            previous_skin: None,
             fps_corner: Default::default(),
         }
     }
@@ -390,6 +404,7 @@ impl SteamApp {
             fps_corner: prefs.fps_corner,
             overlay_hotkey: prefs.overlay_hotkey.clone(),
             screenshot_hotkey: prefs.screenshot_hotkey.clone(),
+            previous_skin: prefs.previous_skin.clone(),
         }));
         crate::dock::set_hidden(!prefs.show_in_dock);
         let mut registry = crate::builtin::registry(rt.handle().clone(), cc.egui_ctx.clone(), flags.clone());
@@ -817,8 +832,7 @@ impl SteamApp {
                     // A built-in theme with the user's changes: remember the
                     // choice (the small radius follows the large one).
                     if ui::themes::find(&t.id).is_some() {
-                        self.prefs.skin = ui::themes::choice_for(&t);
-                        self.prefs.theme = ui::themes::resolve(&self.prefs.skin);
+                        self.prefs.pick_skin(ui::themes::choice_for(&t));
                     } else {
                         self.prefs.theme = t;
                     }
@@ -1458,7 +1472,11 @@ impl eframe::App for SteamApp {
 
         let mut actions = Vec::new();
         {
-            let f = self.flags.lock().unwrap().clone();
+            let f = {
+                let mut flags = self.flags.lock().unwrap();
+                flags.previous_skin.clone_from(&self.prefs.previous_skin);
+                flags.clone()
+            };
             self.prefs.close_to_tray = f.close_to_tray;
             self.prefs.close_steam = f.close_steam;
             client::set_close_steam(f.close_steam);
@@ -1638,7 +1656,7 @@ impl SteamApp {
     /// What the user picked about the app's look: the theme, their accent
     /// colors and roundness, and the interface size.
     fn look_key(&self) -> String {
-        format!("{:?}|{}|{}", self.prefs.skin, self.prefs.zoom, self.prefs.new_look_offered)
+        format!("{:?}|{:?}|{}|{}", self.prefs.skin, self.prefs.previous_skin, self.prefs.zoom, self.prefs.new_look_offered)
     }
 
     /// Save the settings right away once a change to the look settles

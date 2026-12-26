@@ -111,6 +111,15 @@ impl Profile {
                 shop = settings::nav_item(ui, t, t!("Points Shop"), false).clicked();
             },
             |ui| {
+                settings::page_title(ui, t, match current {
+                    Section::General => t!("General"),
+                    Section::Avatar => t!("Avatar"),
+                    Section::Background => t!("Profile Background"),
+                    Section::MiniProfile => t!("Mini Profile"),
+                    Section::Theme => t!("Theme"),
+                    Section::Badge => t!("Featured Badge"),
+                    Section::Privacy => t!("Privacy Settings"),
+                });
                 if let (None, Some(Err(e))) = (&self.edit.draft, &ctx.state.profile_edit) {
                     let e = i18n::tr_dyn(e).to_string();
                     settings::group(ui, t, "", |ui| w::empty(ui, t, icons::WARNING, t!("Couldn't load your profile settings"), &e));
