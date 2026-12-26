@@ -70,6 +70,12 @@ fn yes() -> bool {
     true
 }
 
+/// The games with Steam Input turned on, and the ones with it turned off.
+fn steam_input_choices(games: &HashMap<AppId, GameSettings>) -> (Vec<AppId>, Vec<AppId>) {
+    let with = |choice: u8| games.iter().filter(|(_, s)| s.controller == choice).map(|(id, _)| *id).collect();
+    (with(1), with(2))
+}
+
 /// Why a game can't be installed on this computer (in the player's
 /// words), or `None` if it can: its own version, or on a Mac the Windows
 /// one through CrossOver or Wine (Steam Play, see client::compat).
@@ -517,6 +523,7 @@ impl Extension for Library {
                 // Another account has other friends.
                 self.asked_friends_play.clear();
                 self.send_cloud_settings(ctx);
+                self.send_steam_input_settings(ctx);
                 ctx.send(Command::LoadSteamCollections);
                 // Account-wide play history, for "Recent games".
                 ctx.send(Command::LoadPlayerGames { steam_id: *steam_id, language: i18n::language().steam_name().into() });
@@ -729,6 +736,12 @@ impl Library {
         };
         let root = Some(ctx.local.steam_root.clone()).filter(|p| !p.as_os_str().is_empty());
         ctx.send(Command::CloudSettings { steam_root: root, disabled });
+    }
+
+    /// Tell the client which games have Steam Input turned on or off.
+    pub(super) fn send_steam_input_settings(&self, ctx: &Ctx) {
+        let (on, off) = steam_input_choices(&self.games);
+        ctx.send(Command::SteamInputSettings { on, off });
     }
 
     /// Our collections by Steam id. Collections made here get an id first.
@@ -2285,6 +2298,17 @@ impl InstallDialog {
     }
 }
 
+
+#[cfg(test)]
+mod steam_input_tests {
+    use super::*;
+
+    #[test]
+    fn only_games_with_a_choice_are_sent() {
+        let games = [(1, 0), (2, 1), (3, 2)].map(|(id, controller)| (id, GameSettings { controller, ..Default::default() }));
+        assert_eq!(steam_input_choices(&HashMap::from(games)), (vec![2], vec![3]));
+    }
+}
 
 #[cfg(test)]
 mod install_library_tests {

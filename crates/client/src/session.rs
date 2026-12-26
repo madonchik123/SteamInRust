@@ -408,6 +408,8 @@ struct Online {
     /// Steam Cloud: where `userdata` is, and games the player turned it off for.
     steam_root: Option<std::path::PathBuf>,
     cloud_off: std::collections::HashSet<AppId>,
+    /// Games the player turned Steam Input on (`true`) or off for.
+    steam_input: HashMap<AppId, bool>,
     /// Install folders of games we started (for the upload after they close).
     launched_dirs: HashMap<AppId, std::path::PathBuf>,
     queue: std::collections::VecDeque<crate::download::InstallRequest>,
@@ -558,6 +560,7 @@ async fn online(
         download_host: None,
         steam_root: None,
         cloud_off: Default::default(),
+        steam_input: HashMap::new(),
         family_shared: HashMap::new(),
         family_running: HashMap::new(),
         launched_dirs: HashMap::new(),
@@ -852,6 +855,9 @@ async fn online(
                 Some(Command::CloudSettings { steam_root, disabled }) => {
                     st.steam_root = steam_root;
                     st.cloud_off = disabled.into_iter().collect();
+                }
+                Some(Command::SteamInputSettings { on, off }) => {
+                    st.steam_input = on.into_iter().map(|id| (id, true)).chain(off.into_iter().map(|id| (id, false))).collect();
                 }
                 Some(Command::CloudSync { app_id, install_dir, mode, keep_local, keep_cloud, then_launch }) => {
                     // A manual sync works even when automatic sync is off.
@@ -3825,8 +3831,9 @@ async fn reload_achievements(conn: Connection, me: SteamId, app_id: AppId, langu
                     .or_else(|| launch::reg_string("Software\\Valve\\Steam", "SteamPath").map(|p| std::path::PathBuf::from(p.replace('/', "\\"))))
                     .unwrap_or_default();
                 let dir = self.launched_dirs.get(&app_id).cloned().unwrap_or_default();
+                let choice = self.steam_input.get(&app_id).copied();
                 tokio::spawn(async move {
-                    let _ = reply.send(crate::input_config::config(&conn, app_id, me, &root, &dir).await);
+                    let _ = reply.send(crate::input_config::config(&conn, app_id, me, &root, &dir, choice).await);
                 });
             }
             Request::Overlay { dialog, target } => {
