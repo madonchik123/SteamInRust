@@ -8,7 +8,7 @@
 //! menu, Guide opens the menu and, pressed again there, leaves Big Picture.
 
 mod chat;
-mod focus;
+pub(crate) mod focus;
 mod idle;
 pub(crate) mod input;
 mod menu;
@@ -367,21 +367,35 @@ impl BigPicture {
 }
 
 /// Read controllers every frame. Outside Big Picture, Guide opens it.
+/// While a game runs, Guide toggles the controller-friendly overlay.
 pub fn poll(app: &mut SteamApp, ctx: &egui::Context) {
     let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
-    input::tune(app.prefs.bigpicture_swap_ab, app.prefs.bigpicture_repeat, app.prefs.bigpicture_stick, focused);
+    let in_game = app.overlay.game.is_some();
+    let game_front = app.overlay.game_front;
+    let listen = focused || (in_game && (app.overlay.open || game_front));
+    input::tune(app.prefs.bigpicture_swap_ab, app.prefs.bigpicture_repeat, app.prefs.bigpicture_stick, listen);
     let mut events = Vec::new();
     if let Some(rx) = &app.bigpicture.pad {
         while let Ok(e) = rx.try_recv() {
             events.push(e);
         }
     }
+    let overlay_enabled = app.overlay.is_enabled();
+    let overlay_open = app.overlay.open;
+    let mut toggle_pad_overlay = false;
+    let mut overlay_presses = Vec::new();
     let bp = &mut app.bigpicture;
     for e in events {
         match e {
             PadEvent::Connected(n) => bp.pads = n,
             PadEvent::Scroll(dy) if focused && bp.active => bp.wheel -= dy,
             PadEvent::Scroll(_) => {}
+            PadEvent::Press(p) if in_game && overlay_enabled && overlay_open => {
+                overlay_presses.push(p);
+            }
+            PadEvent::Press(Press::Guide) if in_game && overlay_enabled && game_front => {
+                toggle_pad_overlay = true;
+            }
             // Presses only count while our window is in front (not in a game).
             PadEvent::Press(p) if focused => {
                 if bp.active {
@@ -392,6 +406,13 @@ pub fn poll(app: &mut SteamApp, ctx: &egui::Context) {
             }
             PadEvent::Press(_) => {}
         }
+    }
+    if toggle_pad_overlay {
+        app.overlay.open_from_pad();
+    }
+    if !overlay_presses.is_empty() {
+        app.overlay.push_pad_presses(overlay_presses);
+        ctx.request_repaint();
     }
 }
 

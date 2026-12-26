@@ -945,8 +945,7 @@ fn region_command(region: &str) -> client::Command {
     }
 }
 
-/// A recently updated game: its picture, name, when and how much, and
-/// "What's new".
+/// A recently updated game: its picture, name, when and how much.
 fn small_row(ui: &mut Ui, t: &Theme, ctx: &mut Ctx, app_id: AppId, name: &str, status: &str, size: &str) {
     let c = &t.components.download_row;
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), t.dense(74.0)), Sense::click());
@@ -966,7 +965,6 @@ fn small_row(ui: &mut Ui, t: &Theme, ctx: &mut Ctx, app_id: AppId, name: &str, s
             }
         };
         go(ui, icons::BOOKS, t!("Open game page"), app_id.to_string());
-        go(ui, icons::NOTE, t!("See what's new"), format!("news:{app_id}"));
         go(ui, icons::SHIELD, t!("Verify game files"), format!("verify:{app_id}"));
         go(ui, icons::SLIDERS, t!("Properties…"), format!("props:{app_id}"));
         if w::menu_item(ui, t, icons::FOLDER, t!("Browse local files")).clicked() {
@@ -984,11 +982,6 @@ fn small_row(ui: &mut Ui, t: &Theme, ctx: &mut Ctx, app_id: AppId, name: &str, s
         ui.add_space(t.spacing.md);
         ui.label(w::body_l(t, name, t.text));
         ui.label(w::body_s(t, format!("{status}  ·  {size}"), t.text_dim));
-    });
-    c.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if w::button(ui, t, Some(icons::NOTE), t!("What's new"), w::Kind::Ghost, w::Size::Sm).clicked() {
-            ctx.navigate("library", Some(format!("news:{app_id}")));
-        }
     });
     ui.add_space(t.spacing.sm);
 }

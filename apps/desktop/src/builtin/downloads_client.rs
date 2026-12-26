@@ -260,8 +260,8 @@ impl Downloads {
         }
     }
 
-    /// The parts every entry has: picture, name, size, patch notes, and
-    /// `right` before the button's place. Returns its box and response.
+    /// The parts every entry has: picture, name, size, and `right` before
+    /// the button's place. Returns its box and response.
     fn client_entry(ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: AppId, name: &str, size: Option<u64>, right: &str) -> (Rect, egui::Response) {
         let c = &t.components.download_row;
         let (full, resp) = ui.allocate_exact_size(vec2(ui.available_width(), t.px(ROW + GAP)), Sense::click());
@@ -272,13 +272,8 @@ impl Downloads {
         let x = rect.left() + t.px(187.0);
         line_of_text(ui, pos2(x, rect.top() + t.px(27.0)), name, w::font_medium(t.px(16.5)), t.text, rect.width() * 0.5);
         let y = rect.top() + t.px(49.0);
-        let mut end = x;
         if let Some(size) = size.filter(|s| *s > 0) {
-            end = line_of_text(ui, pos2(x, y), &ui::bytes(size), w::font_semibold(t.px(11.0)), t.text_dim, t.px(120.0)).right() + t.px(12.0);
-        }
-        let label = format!("{}  {}", icons::NOTE, t!("Patch notes").to_uppercase());
-        if text_link(ui, &format!("dl-notes-{id}"), pos2(end, y), &label, w::font_semibold(t.px(12.0)), vec2(2.0, 4.0), |h| w::mix(t.accent, t.on_accent, h * 0.6)).clicked() {
-            ctx.navigate("library", Some(format!("news:{id}")));
+            line_of_text(ui, pos2(x, y), &ui::bytes(size), w::font_semibold(t.px(11.0)), t.text_dim, t.px(120.0));
         }
         ui.painter().text(pos2(rect.right() - t.px(61.0), rect.center().y), Align2::RIGHT_CENTER, right.to_uppercase(), w::font_semibold(t.px(12.0)), t.text_dim);
         let resp = resp.on_hover_cursor(CursorIcon::PointingHand);

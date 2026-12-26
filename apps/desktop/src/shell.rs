@@ -792,10 +792,27 @@ fn notification_category(kind: i32) -> &'static str {
     }
 }
 
+/// Filter out notifications cleared with "Clear all" so both the bell badge
+/// and popup stay in sync across restarts.
+pub(crate) fn visible_notifications(app: &SteamApp, data: &model::Notifications) -> model::Notifications {
+    let cutoff = app.prefs.cleared_notifications_at;
+    if cutoff == 0 {
+        return data.clone();
+    }
+    let items: Vec<model::Notification> = data.items.iter().filter(|n| n.time > cutoff).cloned().collect();
+    let hidden_unread = data.items.iter().filter(|n| n.time <= cutoff && !n.read).count() as u32;
+    model::Notifications {
+        unread: data.unread.saturating_sub(hidden_unread),
+        items,
+        ..data.clone()
+    }
+}
+
 /// The bell: Steam notifications with an unread badge (Figma
 /// "notifications" `766:10159`).
 fn notifications_button(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>) {
-    let Some(data) = app.state.notifications.clone() else { return };
+    let Some(raw) = app.state.notifications.as_ref() else { return };
+    let data = visible_notifications(app, raw);
     let waiting = data.pending_gifts + data.pending_friends + data.confirmations;
     let chat_unread = app.state.total_unread() as u32;
     let badge = (data.unread + waiting + chat_unread) as usize;
@@ -819,6 +836,16 @@ fn notifications_popup(app: &mut SteamApp, t: &Theme, actions: &mut Vec<Action>,
                             actions.push(Action::Navigate { page: "settings".into(), arg: Some("notifications".into()) });
                             egui::Popup::close_all(ui.ctx());
                         }
+                        ui.add_enabled_ui(!data.items.is_empty(), |ui| {
+                            if w::icon_box(ui, t, icons::TRASH, t!("Clear all"), false).clicked() {
+                                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                                let newest = data.items.iter().map(|n| n.time).max().unwrap_or(0);
+                                app.prefs.cleared_notifications_at = app.prefs.cleared_notifications_at.max(newest).max(now);
+                                if data.unread > 0 {
+                                    app.client.send(Command::MarkNotificationsRead { ids: vec![] });
+                                }
+                            }
+                        });
                         ui.add_enabled_ui(data.unread > 0, |ui| {
                             if w::icon_box(ui, t, icons::CHECK, t!("Mark all as read"), false).clicked() {
                                 app.client.send(Command::MarkNotificationsRead { ids: vec![] });

@@ -106,6 +106,14 @@ pub struct Overlay {
     pub ingame: Option<crate::ingame::Session>,
     /// Actions from in-game overlay frames, for the main window to apply.
     pub(crate) pending: Vec<Action>,
+    /// True when the overlay was opened in Big Picture / via controller Guide.
+    pad_mode: bool,
+    /// Queued controller presses while the overlay is open.
+    pad_queue: Vec<crate::bigpicture::input::Press>,
+    /// Active tab in the Big Picture overlay (0 menu, 1 friends, 2 achievements, 3 notes).
+    pad_tab: usize,
+    /// Focused item inside the active Big Picture overlay tab.
+    pad_focus: usize,
 }
 
 impl Overlay {
@@ -165,7 +173,30 @@ impl Overlay {
             preview: std::env::args().find_map(|a| a.strip_prefix("--overlay-open=").map(String::from)),
             ingame: None,
             pending: Vec::new(),
+            pad_mode: false,
+            pad_queue: Vec::new(),
+            pad_tab: 0,
+            pad_focus: 0,
         }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn open_from_pad(&mut self) {
+        self.pad_mode = true;
+        self.pad_tab = 0;
+        self.pad_focus = 0;
+        self.pad_queue.clear();
+        if !self.open {
+            self.toggle();
+        }
+    }
+
+    pub fn push_pad_presses(&mut self, presses: Vec<crate::bigpicture::input::Press>) {
+        self.pad_mode = true;
+        self.pad_queue.extend(presses);
     }
 
     /// Shift+Tab is only grabbed while the game's own window is in front
@@ -258,12 +289,16 @@ impl Overlay {
             mac::set_accessory(true);
             self.open = true;
             self.focused = false;
+            self.pad_focus = 0;
+            self.pad_queue.clear();
             self.game_window = foreground_window();
         }
     }
 
     fn close(&mut self) {
         self.open = false;
+        self.pad_mode = false;
+        self.pad_queue.clear();
         #[cfg(target_os = "macos")]
         mac::set_accessory(false);
         // Give the keyboard back to the game.
@@ -805,9 +840,13 @@ pub fn show(app: &mut SteamApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
     });
 }
 
-/// The overlay itself: the dimmed game, the top bar and the windows. Shared
-/// by the window overlay and the in-game one. Returns true to close.
+/// The overlay itself: the dimmed game, the top bar and the windows (or the
+/// controller-friendly Big Picture overlay when in Big Picture / pad mode).
+/// Shared by the window overlay and the in-game one. Returns true to close.
 fn content(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>, active: bool) -> bool {
+    if active && (app.bigpicture.active || app.overlay.pad_mode) {
+        return bp_overlay_content(app, ui, t, actions);
+    }
     let close = active && ui.input(|i| i.key_pressed(Key::Escape) || (i.modifiers.shift && i.key_pressed(Key::Tab)) || i.viewport().close_requested());
     // Dim the game, like Steam does (nothing but pinned windows when closed).
     let fill = if active { Color32::from_black_alpha(150) } else { Color32::TRANSPARENT };
@@ -827,6 +866,203 @@ fn content(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>
     power_window(app, &ctx, t);
     // The clock and session time.
     ctx.request_repaint_after(std::time::Duration::from_secs(1));
+    close
+}
+
+/// Controller-friendly Big Picture in-game overlay (LB/RB tabs, D-pad/stick
+/// navigation, A select, B / Guide close).
+fn bp_overlay_content(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>) -> bool {
+    use crate::bigpicture::focus::Dir;
+    use crate::bigpicture::input::Press;
+
+    let mut close = ui.input(|i| i.key_pressed(Key::Escape) || (i.modifiers.shift && i.key_pressed(Key::Tab)) || i.viewport().close_requested());
+    let mut presses = std::mem::take(&mut app.overlay.pad_queue);
+    ui.input(|i| {
+        if i.key_pressed(Key::ArrowUp) { presses.push(Press::Move(Dir::Up)); }
+        if i.key_pressed(Key::ArrowDown) { presses.push(Press::Move(Dir::Down)); }
+        if i.key_pressed(Key::ArrowLeft) { presses.push(Press::Move(Dir::Left)); }
+        if i.key_pressed(Key::ArrowRight) { presses.push(Press::Move(Dir::Right)); }
+        if i.key_pressed(Key::Enter) { presses.push(Press::A); }
+    });
+
+    let tabs = [t!("Overview"), t!("Friends"), t!("Achievements"), t!("Notes")];
+    let mut activate = false;
+    for p in presses {
+        match p {
+            Press::Guide | Press::B => close = true,
+            Press::Lb => {
+                app.overlay.pad_tab = (app.overlay.pad_tab + tabs.len() - 1) % tabs.len();
+                app.overlay.pad_focus = 0;
+            }
+            Press::Rb => {
+                app.overlay.pad_tab = (app.overlay.pad_tab + 1) % tabs.len();
+                app.overlay.pad_focus = 0;
+            }
+            Press::Move(Dir::Up | Dir::Left) => {
+                app.overlay.pad_focus = app.overlay.pad_focus.saturating_sub(1);
+            }
+            Press::Move(Dir::Down | Dir::Right) => {
+                app.overlay.pad_focus = app.overlay.pad_focus.saturating_add(1);
+            }
+            Press::A => activate = true,
+            _ => {}
+        }
+    }
+
+    let tab = app.overlay.pad_tab;
+    let game_id = app.overlay.game.map(|(id, _)| id);
+    let session = app.overlay.game.map(|(_, since)| session_text(since)).unwrap_or_default();
+    let game_name = game_id.and_then(|id| app.state.app_name(id)).unwrap_or("").to_string();
+
+    egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::from_black_alpha(195))).show(ui, |ui| {
+        let full = ui.max_rect();
+        let panel_w = (full.width() - 80.0).clamp(420.0, 920.0);
+        let panel_h = (full.height() - 80.0).clamp(360.0, 680.0);
+        let panel = Rect::from_center_size(full.center(), vec2(panel_w, panel_h));
+        ui.painter().rect_filled(panel, CornerRadius::same(16), t.bg);
+        ui.painter().rect_stroke(panel, CornerRadius::same(16), Stroke::new(1.5, t.border), egui::StrokeKind::Inside);
+
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(panel.shrink(28.0)).layout(Layout::top_down(Align::Min)));
+        // Header: game name, session time, clock.
+        c.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(w::heading_m(t, if game_name.is_empty() { t!("Big Picture Overlay") } else { &game_name }, t.text));
+                if !session.is_empty() {
+                    ui.label(w::body_m(t, format!("{}  {}", icons::CLOCK, session), t.text_dim));
+                }
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(w::heading_s(t, clock(), t.text_dim));
+            });
+        });
+        c.add_space(16.0);
+        // Tab strip.
+        c.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(w::body_s(t, "LB", t.text_faint));
+            for (i, label) in tabs.iter().enumerate() {
+                let on = i == tab;
+                let fill = if on { t.accent } else { t.raised };
+                let fg = if on { t.text_on(t.accent) } else { t.text_dim };
+                let resp = ui.add(egui::Button::new(w::text_semibold(*label, 15.0, fg)).fill(fill).corner_radius(CornerRadius::same(8)).min_size(vec2(120.0, 38.0)));
+                if resp.clicked() {
+                    app.overlay.pad_tab = i;
+                    app.overlay.pad_focus = 0;
+                }
+            }
+            ui.label(w::body_s(t, "RB", t.text_faint));
+        });
+        c.add_space(18.0);
+
+        let body_h = (c.available_height() - 48.0).max(120.0);
+        egui::ScrollArea::vertical().id_salt(("bp-overlay-body", tab)).max_height(body_h).auto_shrink([false, false]).show(&mut c, |ui| {
+            ui.set_width(ui.available_width());
+            match tab {
+                0 => {
+                    let entries = [
+                        (icons::PLAY, t!("Resume game")),
+                        (icons::USERS, t!("Friends")),
+                        (icons::TROPHY, t!("Achievements")),
+                        (icons::NOTE, t!("Notes")),
+                        (icons::POWER, t!("Exit game")),
+                    ];
+                    app.overlay.pad_focus = app.overlay.pad_focus.min(entries.len() - 1);
+                    for (i, (icon, label)) in entries.iter().enumerate() {
+                        let focused = i == app.overlay.pad_focus;
+                        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
+                        let fill = if focused || resp.hovered() { t.accent } else { t.raised };
+                        let fg = if focused || resp.hovered() { t.text_on(t.accent) } else { t.text };
+                        ui.painter().rect_filled(r, CornerRadius::same(10), fill);
+                        ui.painter().text(pos2(r.left() + 20.0, r.center().y), Align2::LEFT_CENTER, *icon, w::font(20.0), fg);
+                        ui.painter().text(pos2(r.left() + 56.0, r.center().y), Align2::LEFT_CENTER, *label, w::font_semibold(17.0), fg);
+                        if resp.hovered() {
+                            app.overlay.pad_focus = i;
+                        }
+                        if resp.clicked() || (focused && activate) {
+                            match i {
+                                0 => close = true,
+                                1 => { app.overlay.pad_tab = 1; app.overlay.pad_focus = 0; }
+                                2 => { app.overlay.pad_tab = 2; app.overlay.pad_focus = 0; }
+                                3 => { app.overlay.pad_tab = 3; app.overlay.pad_focus = 0; }
+                                4 => {
+                                    app.overlay.win_mut(Win::Power).open = true;
+                                    app.overlay.pad_mode = false;
+                                }
+                                _ => {}
+                            }
+                        }
+                        ui.add_space(8.0);
+                    }
+                }
+                1 => {
+                    let friends = app.state.friend_list();
+                    let online: Vec<_> = friends.into_iter().filter(|p| p.state != model::PersonaState::Offline).collect();
+                    if online.is_empty() {
+                        ui.label(w::body_m(t, t!("No friends online."), t.text_dim));
+                    } else {
+                        app.overlay.pad_focus = app.overlay.pad_focus.min(online.len() - 1);
+                        for (i, p) in online.iter().enumerate() {
+                            let focused = i == app.overlay.pad_focus;
+                            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
+                            let fill = if focused || resp.hovered() { t.surface_hover } else { t.raised };
+                            ui.painter().rect_filled(r, CornerRadius::same(10), fill);
+                            if focused {
+                                ui.painter().rect_stroke(r, CornerRadius::same(10), Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
+                            }
+                            let av = Rect::from_center_size(pos2(r.left() + 30.0, r.center().y), vec2(36.0, 36.0));
+                            w::paint_presence_avatar(ui, t, av, &art::avatar(p.avatar_hash.as_deref()), Some(crate::shell::status_color(t, p)));
+                            ui.painter().text(pos2(av.right() + 14.0, r.center().y), Align2::LEFT_CENTER, p.display_name(), w::font_semibold(16.0), t.text);
+                            let unread = app.state.unread.get(&p.steam_id).copied().unwrap_or(0);
+                            if unread > 0 {
+                                w::badge(ui.painter(), t, pos2(r.right() - 24.0, r.center().y), unread);
+                            }
+                            if resp.clicked() || (focused && activate) {
+                                actions.push(Action::OpenChat(p.steam_id));
+                                actions.push(Action::MarkRead(p.steam_id));
+                                app.overlay.pad_mode = false;
+                                app.overlay.chat_with = Some(p.steam_id);
+                                app.overlay.win_mut(Win::Chat).open = true;
+                            }
+                            ui.add_space(6.0);
+                        }
+                    }
+                }
+                2 => {
+                    if let Some(Ok(list)) = game_id.and_then(|id| app.state.achievement_list.get(&id)) {
+                        let unlocked = list.iter().filter(|a| a.unlocked).count();
+                        ui.label(w::body_l(t, t!("{n} of {total} unlocked", n = unlocked, total = list.len()), t.text));
+                        ui.add_space(10.0);
+                        for a in list.iter().take(40) {
+                            let color = if a.unlocked { t.accent } else { t.text_dim };
+                            ui.horizontal(|ui| {
+                                ui.label(w::text(if a.unlocked { icons::TROPHY } else { icons::LOCK_SIMPLE }, 16.0, color));
+                                ui.label(w::body_m(t, &a.name, if a.unlocked { t.text } else { t.text_dim }));
+                            });
+                            ui.add_space(4.0);
+                        }
+                    } else {
+                        ui.label(w::body_m(t, t!("No achievements loaded yet."), t.text_dim));
+                    }
+                }
+                _ => {
+                    ui.add(egui::TextEdit::multiline(&mut app.overlay.notes).hint_text(t!("Write a note for yourself…")).desired_rows(10).desired_width(f32::INFINITY));
+                }
+            }
+        });
+
+        c.add_space(12.0);
+        c.separator();
+        c.add_space(8.0);
+        c.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 22.0;
+            ui.label(w::body_s(t, format!("A  {}", t!("Select")), t.text_dim));
+            ui.label(w::body_s(t, format!("B  {}", t!("Close")), t.text_dim));
+            ui.label(w::body_s(t, format!("LB / RB  {}", t!("Switch tab")), t.text_dim));
+            ui.label(w::body_s(t, format!("Guide  {}", t!("Close")), t.text_dim));
+        });
+    });
+
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
     close
 }
 

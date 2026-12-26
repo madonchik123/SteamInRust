@@ -102,6 +102,9 @@ pub struct Prefs {
     pub client_look_started: bool,
     /// The in-game FPS counter's corner (or off).
     pub fps_corner: crate::builtin::settings::FpsCorner,
+    /// Hide bell notifications at or before this Unix timestamp ("Clear all").
+    #[serde(default)]
+    pub cleared_notifications_at: u64,
 }
 
 /// `--offscreen`: keep the window far off the screen (previews and
@@ -230,6 +233,7 @@ impl Default for Prefs {
             previous_skin: None,
             client_look_started: false,
             fps_corner: Default::default(),
+            cleared_notifications_at: 0,
         }
     }
 }

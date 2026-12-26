@@ -238,7 +238,8 @@ fn header_right(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Ac
     }
     x -= t.px(47.0);
     x = account(app, ui, t, actions, row(x - 1.0, x)) - t.px(8.0);
-    if let Some(data) = app.state.notifications.clone() {
+    if let Some(raw) = app.state.notifications.as_ref() {
+        let data = super::visible_notifications(app, raw);
         let waiting = data.unread + data.pending_gifts + data.pending_friends + data.confirmations + app.state.total_unread() as u32;
         let r = block(ui, t, "bell", row(x - t.px(48.0), x), icons::BELL, t!("Notifications"), waiting as usize);
         notifications_popup(app, t, actions, data, &r);

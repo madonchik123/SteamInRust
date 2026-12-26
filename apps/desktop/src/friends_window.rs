@@ -530,8 +530,8 @@ fn status_menu(app: &mut SteamApp, ui: &mut Ui, t: &Theme, me: &Persona) {
     });
 }
 
-/// The Friends tab: search, then Favorites, In game, Online and Offline,
-/// then group chats.
+/// The Friends tab: search, then Unread messages, Favorites, In game, Online
+/// and Offline, then group chats.
 fn friends(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>) {
     let width = ui.available_width();
     w::search(ui, t, &mut app.friend_filter, t!("Search friends"), width);
@@ -546,12 +546,15 @@ fn friends(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>
             || p.game_name.as_deref().unwrap_or_default().to_lowercase().contains(&filter)
             || p.game_app_id.and_then(|id| app.state.app_name(id)).is_some_and(|g| g.to_lowercase().contains(&filter))
     };
+    let unread_of = |p: &Persona| app.state.unread.get(&p.steam_id).copied().unwrap_or(0);
     let favs = app.prefs.favorite_friends.clone();
     let fav = |p: &&Persona| favs.contains(&p.steam_id);
-    let favorites: Vec<Persona> = list.iter().filter(ok).filter(fav).cloned().collect();
-    let in_game: Vec<Persona> = list.iter().filter(ok).filter(|p| !fav(p) && p.in_game()).cloned().collect();
-    let online: Vec<Persona> = list.iter().filter(ok).filter(|p| !fav(p) && !p.in_game() && p.state != PersonaState::Offline).cloned().collect();
-    let offline: Vec<Persona> = list.iter().filter(ok).filter(|p| !fav(p) && p.state == PersonaState::Offline).cloned().collect();
+    let mut unread_group: Vec<Persona> = list.iter().filter(ok).filter(|p| unread_of(p) > 0).cloned().collect();
+    unread_group.sort_by(|a, b| unread_of(b).cmp(&unread_of(a)).then_with(|| a.display_name().to_lowercase().cmp(&b.display_name().to_lowercase())));
+    let favorites: Vec<Persona> = list.iter().filter(ok).filter(|p| unread_of(p) == 0 && fav(p)).cloned().collect();
+    let in_game: Vec<Persona> = list.iter().filter(ok).filter(|p| unread_of(p) == 0 && !fav(p) && p.in_game()).cloned().collect();
+    let online: Vec<Persona> = list.iter().filter(ok).filter(|p| unread_of(p) == 0 && !fav(p) && !p.in_game() && p.state != PersonaState::Offline).cloned().collect();
+    let offline: Vec<Persona> = list.iter().filter(ok).filter(|p| unread_of(p) == 0 && !fav(p) && p.state == PersonaState::Offline).cloned().collect();
     let selected = match app.friends_window.convs.open {
         Some(Pane::Chat(id)) => Some(id),
         _ => None,
@@ -566,10 +569,16 @@ fn friends(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>
         ui.add_space(t.spacing.sm);
         if list.is_empty() {
             ui.label(w::body_m(t, t!("Loading friends…"), t.text_faint));
-        } else if favorites.len() + in_game.len() + online.len() + offline.len() == 0 {
+        } else if unread_group.len() + favorites.len() + in_game.len() + online.len() + offline.len() == 0 {
             ui.label(w::body_m(t, t!("No friends match."), t.text_faint));
         }
-        for (title, group) in [(t!("Favorites"), &favorites), (t!("In game"), &in_game), (t!("Online"), &online), (t!("Offline"), &offline)] {
+        for (title, group) in [
+            (t!("Unread messages"), &unread_group),
+            (t!("Favorites"), &favorites),
+            (t!("In game"), &in_game),
+            (t!("Online"), &online),
+            (t!("Offline"), &offline),
+        ] {
             if group.is_empty() {
                 continue;
             }

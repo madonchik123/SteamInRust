@@ -748,6 +748,10 @@ impl Library {
         if owned.is_some() && !ctx.state.achievement_list.contains_key(&id) && ctx.state.online() && self.asked_achievements.insert(id) {
             ctx.send(client::Command::LoadAchievements { app_id: id, language: i18n::language().steam_name().into() });
         }
+        if ctx.state.family.is_none() && ctx.state.online() && !self.asked_family {
+            self.asked_family = true;
+            ctx.send(client::Command::LoadFamily { language: i18n::language().steam_name().into() });
+        }
         self.load_friends_play(ctx, id);
         let side = (t.spacing.xl + t.spacing.sm + 2.0).round();
         egui::ScrollArea::vertical().id_salt(("game", id)).auto_shrink([false, false]).show(ui, |ui| {
@@ -1121,9 +1125,10 @@ impl Library {
         });
     }
 
-    /// The left column: friends, achievements, DLC, Workshop, notes, details.
+    /// The left column: family, friends, achievements, DLC, Workshop, notes, details.
     fn cards(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: AppId, installed: Option<&InstalledGame>, owned: Option<&model::OwnedApp>) {
         ui.spacing_mut().item_spacing.y = t.spacing.lg;
+        self.family_card(ui, t, ctx, id);
         self.friends_card(ui, t, ctx, id);
         self.achievements_card(ui, t, ctx, id);
         self.dlc_strip(ui, t, ctx, id);
@@ -1235,6 +1240,54 @@ impl Library {
             out.push(t!("{time} on record", time = ui::playtime(f.total_minutes)));
         }
         out
+    }
+
+    /// Family group copies of a game you don't personally own.
+    pub(crate) fn family_copies(state: &client::State, id: AppId) -> Option<Vec<model::Persona>> {
+        let shared = state.family.as_ref()?.as_ref().ok()?.family.as_ref()?.shared.iter().find(|a| a.app_id == id)?;
+        if shared.excluded || shared.owners.contains(&state.steam_id) {
+            return None;
+        }
+        let owners: Vec<model::Persona> = shared
+            .owners
+            .iter()
+            .filter(|&&owner| owner != state.steam_id)
+            .map(|&owner| state.persona(owner))
+            .collect();
+        (!owners.is_empty()).then_some(owners)
+    }
+
+    /// Shows how many copies of a game are available in your Steam Family and who owns them.
+    fn family_card(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: AppId) {
+        let Some(owners) = Self::family_copies(ctx.state, id) else { return };
+        let count = owners.len();
+        let heading = if count == 1 {
+            t!("1 copy available in your Steam Family").to_string()
+        } else {
+            t!("{n} copies available in your Steam Family", n = count)
+        };
+        w::card(t).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(w::text(icons::USERS_THREE, 18.0, t.accent));
+                ui.label(w::body_l(t, &heading, t.text));
+            });
+            ui.add_space(t.spacing.xs);
+            let names = owners.iter().map(|p| p.display_name()).collect::<Vec<_>>().join(", ");
+            ui.label(w::body_s(t, t!("Owned by: {names}", names = names), t.text_dim));
+            ui.add_space(t.spacing.xs);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(t.spacing.sm, t.spacing.xs);
+                for p in &owners {
+                    let (r, resp) = ui.allocate_exact_size(vec2(t.dense(32.0), t.dense(32.0)), Sense::click());
+                    let color = crate::shell::status_color(t, p);
+                    w::paint_presence_avatar(ui, t, r, &art::avatar(p.avatar_hash.as_deref()), Some(color));
+                    if resp.on_hover_text(p.display_name()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        ctx.navigate("profile", Some(p.steam_id.to_string()));
+                    }
+                }
+            });
+        });
     }
 
     /// The friends in [`Self::friend_groups`]. Nothing drawn when there are none.

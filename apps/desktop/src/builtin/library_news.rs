@@ -85,8 +85,104 @@ impl Library {
         *self.players[&id].1.lock().unwrap()
     }
 
-    /// A game's news (Figma "Activity" `523:6699`): posts by day, each with
-    /// its kind and title; a click opens the reader.
+    /// First plain-text snippet from a post's body for the featured card.
+    fn excerpt(body: &[store::html::Block]) -> String {
+        for block in body {
+            let text = match block {
+                store::html::Block::Paragraph(runs) | store::html::Block::Bullet(runs) => runs.iter().map(|(s, _)| s.as_str()).collect::<String>(),
+                _ => continue,
+            };
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        String::new()
+    }
+
+    /// The newest post (preferring an update with a cover image if present)
+    /// rendered like Steam's Featured card above the date-grouped history.
+    fn featured_card(&mut self, ui: &mut Ui, t: &Theme, id: AppId, index: usize, e: &GameEvent) {
+        let cover = e.capsule.as_deref().or(e.header.as_deref());
+        let accent = kind_color(t, e.kind);
+        let avail = ui.available_width();
+        let corner = t.corner();
+        let snippet = Self::excerpt(&e.body);
+        let kind_label = format!("{}  -  {}", i18n::tr_dyn(e.kind.label()).to_uppercase(), date(e.time));
+        let side_by_side = cover.is_some() && avail >= 440.0;
+        let pad = t.spacing.sm + 4.0;
+        let banner_h = t.typography.caption.size + 10.0;
+
+        let inner = egui::Frame::new()
+            .fill(t.raised)
+            .corner_radius(corner)
+            .stroke(Stroke::new(1.0, t.border))
+            .show(ui, |ui| {
+                ui.set_width(avail);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                // Top banner strip: FEATURED
+                let (banner, _) = ui.allocate_exact_size(vec2(avail, banner_h), Sense::hover());
+                ui.painter().rect_filled(banner, egui::CornerRadius { nw: corner.nw, ne: corner.ne, sw: 0, se: 0 }, accent);
+                ui.painter().text(
+                    egui::pos2(banner.left() + pad, banner.center().y),
+                    Align2::LEFT_CENTER,
+                    t!("FEATURED"),
+                    t.typography.caption.font(),
+                    t.text_on(accent),
+                );
+                let draw_text = |ui: &mut Ui, text_w: f32| {
+                    ui.set_width(text_w);
+                    ui.spacing_mut().item_spacing.y = t.spacing.xs;
+                    ui.label(w::styled(&kind_label, t.typography.caption, accent));
+                    let mut title_job = egui::text::LayoutJob::simple(e.title.clone(), t.typography.body_l.font(), t.text, text_w);
+                    title_job.wrap.max_rows = 2;
+                    title_job.wrap.overflow_character = Some('…');
+                    ui.label(title_job);
+                    if !snippet.is_empty() {
+                        let mut snip_job = egui::text::LayoutJob::simple(snippet.clone(), t.typography.body_s.font(), t.text_dim, text_w);
+                        snip_job.wrap.max_rows = 3;
+                        snip_job.wrap.overflow_character = Some('…');
+                        ui.label(snip_job);
+                    }
+                };
+                if side_by_side {
+                    let img_w = (avail * 0.44).clamp(160.0, 240.0);
+                    let img_h = (img_w * 215.0 / 460.0).round().max(110.0);
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        let (img_r, _) = ui.allocate_exact_size(vec2(img_w, img_h), Sense::hover());
+                        let url = cover.unwrap();
+                        if !w::paint_cover(ui, img_r, url, egui::CornerRadius { nw: 0, ne: 0, sw: corner.sw, se: 0 }) {
+                            w::skeleton(ui, t, img_r, egui::CornerRadius::ZERO);
+                        }
+                        egui::Frame::new().inner_margin(Margin::same(pad as i8)).show(ui, |ui| {
+                            draw_text(ui, (avail - img_w - pad * 2.0).max(80.0));
+                        });
+                    });
+                } else {
+                    if let Some(url) = cover {
+                        let img_h = (avail * 215.0 / 460.0).round().clamp(110.0, 210.0);
+                        let (img_r, _) = ui.allocate_exact_size(vec2(avail, img_h), Sense::hover());
+                        if !w::paint_cover(ui, img_r, url, egui::CornerRadius::ZERO) {
+                            w::skeleton(ui, t, img_r, egui::CornerRadius::ZERO);
+                        }
+                    }
+                    egui::Frame::new().inner_margin(Margin::same(pad as i8)).show(ui, |ui| {
+                        draw_text(ui, (avail - pad * 2.0).max(80.0));
+                    });
+                }
+            });
+        let resp = ui.interact(inner.response.rect, ui.scope_id().with(("featured-event", id, index)), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_stroke(inner.response.rect, corner, Stroke::new(1.5, accent), egui::StrokeKind::Inside);
+        }
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.reader = Some(Reader { app: id, index });
+        }
+    }
+
+    /// A game's news (Figma "Activity" `523:6699`): the latest update
+    /// featured with its cover image, then older posts by day.
     pub(super) fn activity(&mut self, ui: &mut Ui, t: &Theme, id: AppId) {
         w::card(t).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -104,8 +200,19 @@ impl Library {
                 ui.label(w::body_m(t, t!("No news for this game yet."), t.text_faint));
                 return;
             }
+            // Feature the newest update with a cover image (or the newest post).
+            let featured = events
+                .iter()
+                .position(|e| e.kind.is_update() && (e.capsule.is_some() || e.header.is_some()))
+                .or_else(|| events.iter().position(|e| e.capsule.is_some() || e.header.is_some()))
+                .unwrap_or(0);
+            self.featured_card(ui, t, id, featured, &events[featured]);
+            ui.add_space(t.spacing.md);
             let mut day = String::new();
             for (i, e) in events.iter().enumerate() {
+                if i == featured {
+                    continue;
+                }
                 let d = date(e.time);
                 if d != day {
                     if !day.is_empty() {

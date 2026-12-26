@@ -638,8 +638,47 @@ fn game(bp: &mut BigPicture, ui: &mut Ui, f: &mut Frame, top: f32, id: AppId) ->
         }
         y += 80.0 * s;
     }
+    y = game_family(bp, ui, f, y, id);
     y = game_friends(bp, ui, f, y, id);
     y - top + 40.0 * s
+}
+
+/// Steam Family copies of a game you don't personally own, with owners.
+fn game_family(bp: &mut BigPicture, ui: &mut Ui, f: &mut Frame, mut y: f32, id: AppId) -> f32 {
+    let s = f.s;
+    let Some(owners) = Library::family_copies(&f.app.state, id) else { return y };
+    let count = owners.len();
+    let title = if count == 1 {
+        t!("1 copy available in your Steam Family").to_string()
+    } else {
+        t!("{n} copies available in your Steam Family", n = count)
+    };
+    y += 10.0 * s;
+    heading(ui, f, &mut y, &title);
+    let tiles = shelf(bp, ui, f, &mut y, &format!("family-{id}"), owners.len(), vec2(420.0 * s, 112.0 * s), |i| Id::unique(("bp-game-family", owners[i].steam_id)));
+    for (i, r, hit) in tiles {
+        let fr = &owners[i];
+        let shown = paint::grow(r, 1.0 + 0.03 * hit.glow);
+        ui.painter().rect_filled(shown, paint::radius(16.0 * s), w::mix(Color32::from_black_alpha(100), Color32::from_white_alpha(26), hit.glow));
+        let color = crate::shell::status_color(&f.t, fr);
+        let av = Rect::from_center_size(pos2(shown.left() + 62.0 * s, shown.center().y), vec2(72.0 * s, 72.0 * s));
+        if !w::paint_cover(ui, av, &art::avatar_full(fr.avatar_hash.as_deref()), paint::radius(36.0 * s)) {
+            ui.painter().circle_filled(av.center(), 36.0 * s, f.t.raised);
+        }
+        ui.painter().circle_stroke(av.center(), 39.0 * s, egui::Stroke::new(3.0 * s, color));
+        let tx = av.right() + 22.0 * s;
+        let tw = shown.right() - tx - 18.0 * s;
+        paint::line(ui.painter(), pos2(tx, shown.center().y - 26.0 * s), Align2::LEFT_TOP, &fr.display_name(), w::font_semibold(24.0 * s), f.t.text, tw);
+        paint::line(ui.painter(), pos2(tx, shown.center().y + 6.0 * s), Align2::LEFT_TOP, t!("Steam Family"), w::font(18.0 * s), f.t.text_dim, tw);
+        if hit.focused {
+            bp.focus.ring_around(shown, 16.0 * s);
+        }
+        if hit.activated {
+            bp.open(Page::Friend(fr.steam_id), f.now);
+        }
+    }
+    y += 34.0 * s;
+    y
 }
 
 /// Friends who play the game, played it, own it or wish for it: a row for
