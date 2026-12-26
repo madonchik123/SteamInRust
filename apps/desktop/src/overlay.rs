@@ -914,13 +914,13 @@ fn bp_overlay_content(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut 
     let session = app.overlay.game.map(|(_, since)| session_text(since)).unwrap_or_default();
     let game_name = game_id.and_then(|id| app.state.app_name(id)).unwrap_or("").to_string();
 
-    egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::from_black_alpha(195))).show(ui, |ui| {
+    egui::CentralPanel::default().frame(egui::Frame::new().fill(t.overlay_dark(3))).show(ui, |ui| {
         let full = ui.max_rect();
         let panel_w = (full.width() - 80.0).clamp(420.0, 920.0);
         let panel_h = (full.height() - 80.0).clamp(360.0, 680.0);
         let panel = Rect::from_center_size(full.center(), vec2(panel_w, panel_h));
-        ui.painter().rect_filled(panel, CornerRadius::same(16), t.bg);
-        ui.painter().rect_stroke(panel, CornerRadius::same(16), Stroke::new(1.5, t.border), egui::StrokeKind::Inside);
+        ui.painter().rect_filled(panel, t.corner(), t.bg);
+        ui.painter().rect_stroke(panel, t.corner(), Stroke::new(1.5, t.border), egui::StrokeKind::Inside);
 
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(panel.shrink(28.0)).layout(Layout::top_down(Align::Min)));
         // Header: game name, session time, clock.
@@ -944,7 +944,7 @@ fn bp_overlay_content(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut 
                 let on = i == tab;
                 let fill = if on { t.accent } else { t.raised };
                 let fg = if on { t.text_on(t.accent) } else { t.text_dim };
-                let resp = ui.add(egui::Button::new(w::text_semibold(*label, 15.0, fg)).fill(fill).corner_radius(CornerRadius::same(8)).min_size(vec2(120.0, 38.0)));
+                let resp = ui.add(egui::Button::new(w::text_semibold(*label, 15.0, fg)).fill(fill).corner_radius(t.corner_small()).min_size(vec2(120.0, 38.0)));
                 if resp.clicked() {
                     app.overlay.pad_tab = i;
                     app.overlay.pad_focus = 0;
@@ -972,7 +972,7 @@ fn bp_overlay_content(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut 
                         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
                         let fill = if focused || resp.hovered() { t.accent } else { t.raised };
                         let fg = if focused || resp.hovered() { t.text_on(t.accent) } else { t.text };
-                        ui.painter().rect_filled(r, CornerRadius::same(10), fill);
+                        ui.painter().rect_filled(r, t.corner_small(), fill);
                         ui.painter().text(pos2(r.left() + 20.0, r.center().y), Align2::LEFT_CENTER, *icon, w::font(20.0), fg);
                         ui.painter().text(pos2(r.left() + 56.0, r.center().y), Align2::LEFT_CENTER, *label, w::font_semibold(17.0), fg);
                         if resp.hovered() {
@@ -1005,9 +1005,9 @@ fn bp_overlay_content(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut 
                             let focused = i == app.overlay.pad_focus;
                             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
                             let fill = if focused || resp.hovered() { t.surface_hover } else { t.raised };
-                            ui.painter().rect_filled(r, CornerRadius::same(10), fill);
+                            ui.painter().rect_filled(r, t.corner_small(), fill);
                             if focused {
-                                ui.painter().rect_stroke(r, CornerRadius::same(10), Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
+                                ui.painter().rect_stroke(r, t.corner_small(), Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
                             }
                             let av = Rect::from_center_size(pos2(r.left() + 30.0, r.center().y), vec2(36.0, 36.0));
                             w::paint_presence_avatar(ui, t, av, &art::avatar(p.avatar_hash.as_deref()), Some(crate::shell::status_color(t, p)));
