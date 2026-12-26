@@ -153,6 +153,7 @@ pub fn events(local: &local::LocalState) -> Vec<Event> {
 
 /// Sample inventory, market and support data (public Dota 2 items).
 fn inventory(me: u64, now: u64) -> Vec<Event> {
+    const BASE: u64 = 76561197960265728;
     use model::{InventoryApp, InventoryItem, MarketPrice, MyListing, MyListings, SupportMessage, SupportTicket};
     const ITEMS: &[(&str, &str, &str, &str, u64, &str, &str)] = &[
         ("Arms of Desolation", "Immortal arms", "Immortal", "Arms", 1138, "Shadow Fiend", "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttydbPaERSR0Wqmu7LAocGIyi3kajH-Xcws6uIkSR7FN78Mj1-FT0fhn0jZmv_DBW_M2qbbdibvHHDTLJlLZ3s7NvFyjqzE1z5znVm9uucHiWO1coCMF1RbRZsRW6l9H5d7S1tUgGsHE"),
@@ -328,6 +329,20 @@ fn inventory(me: u64, now: u64) -> Vec<Event> {
                 ..Default::default()
             })
             .collect()),
+        },
+        // Portal 2: a friend in every group on its page (Ferris plays it now).
+        Event::FriendsPlay {
+            app_id: 620,
+            result: Ok({
+                let play = |i: u64, recent_minutes, total_minutes| model::FriendPlay { steam_id: BASE + 100 + i, recent_minutes, total_minutes };
+                model::FriendsPlay {
+                    in_game: vec![play(0, 214, 5_460)],
+                    recent: vec![play(1, 95, 1_310), play(2, 372, 2_050)],
+                    before: vec![play(3, 0, 640)],
+                    own: vec![play(4, 0, 0)],
+                    wishlist: vec![play(5, 0, 0)],
+                }
+            }),
         },
         Event::Notifications(model::Notifications {
             items: vec![

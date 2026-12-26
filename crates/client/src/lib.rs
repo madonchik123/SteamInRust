@@ -28,6 +28,7 @@ pub mod social;
 pub mod cloud;
 pub mod collections;
 pub mod friends_add;
+pub mod friends_play;
 pub mod discovery;
 pub mod wishlist;
 pub mod points;
@@ -250,6 +251,8 @@ pub enum Command {
     LoadAchievementProgress { app_ids: Vec<AppId> },
     /// A game's achievements with which ones you've unlocked.
     LoadAchievements { app_id: AppId, language: String },
+    /// Which friends play, played, own or wish for a game.
+    LoadFriendsPlay { app_id: AppId },
     /// Unlock or lock/remove an achievement by API name or localized display name.
     SetAchievement { app_id: AppId, name: String, unlocked: bool },
     /// Reset a game's stats (and optionally its achievements too).
@@ -471,6 +474,7 @@ impl std::fmt::Debug for Command {
             Command::LoadPlayerGames { steam_id, language } => f.debug_struct("LoadPlayerGames").field("steam_id", steam_id).field("language", language).finish(),
             Command::LoadAchievementProgress { app_ids } => f.debug_struct("LoadAchievementProgress").field("app_ids", app_ids).finish(),
             Command::LoadAchievements { app_id, language } => f.debug_struct("LoadAchievements").field("app_id", app_id).field("language", language).finish(),
+            Command::LoadFriendsPlay { app_id } => f.debug_struct("LoadFriendsPlay").field("app_id", app_id).finish(),
             Command::SetAchievement { app_id, name, unlocked } => f.debug_struct("SetAchievement").field("app_id", app_id).field("name", name).field("unlocked", unlocked).finish(),
             Command::ResetStats { app_id, achievements_too } => f.debug_struct("ResetStats").field("app_id", app_id).field("achievements_too", achievements_too).finish(),
             Command::ActivateKey { .. } => f.debug_struct("ActivateKey").field("key", &"[REDACTED]").finish(),
@@ -702,6 +706,8 @@ pub enum Event {
     /// Your achievement progress: (game, unlocked, total).
     AchievementProgress(Vec<(AppId, u32, u32)>),
     Achievements { app_id: AppId, result: Result<Vec<model::Achievement>, String> },
+    /// Your friends and a game (see [`friends_play::groups`]).
+    FriendsPlay { app_id: AppId, result: Result<model::FriendsPlay, String> },
     /// Result of [`Command::ActivateKey`]: `Ok(items)` or `Err(reason)`.
     KeyActivated(Result<Vec<String>, String>),
     Download(model::DownloadStatus),

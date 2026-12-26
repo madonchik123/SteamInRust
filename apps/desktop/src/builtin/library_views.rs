@@ -740,6 +740,7 @@ impl Library {
         if owned.is_some() && !ctx.state.achievement_list.contains_key(&id) && ctx.state.online() && self.asked_achievements.insert(id) {
             ctx.send(client::Command::LoadAchievements { app_id: id, language: i18n::language().steam_name().into() });
         }
+        self.load_friends_play(ctx, id);
         let side = (t.spacing.xl + t.spacing.sm + 2.0).round();
         egui::ScrollArea::vertical().id_salt(("game", id)).auto_shrink([false, false]).show(ui, |ui| {
             // The hero, fading into the page.
@@ -1115,20 +1116,7 @@ impl Library {
     /// The left column: friends, achievements, DLC, Workshop, notes, details.
     fn cards(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: AppId, installed: Option<&InstalledGame>, owned: Option<&model::OwnedApp>) {
         ui.spacing_mut().item_spacing.y = t.spacing.lg;
-        // Friends playing it now.
-        let friends: Vec<_> = ctx.state.friend_list().into_iter().filter(|p| p.game_app_id == Some(id)).collect();
-        if !friends.is_empty() {
-            w::card(t).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(w::body_l(t, t!("Friends playing now"), t.text));
-                ui.add_space(t.spacing.xs);
-                ui.horizontal_wrapped(|ui| {
-                    for p in friends {
-                        w::avatar(ui, t, &art::avatar(p.avatar_hash.as_deref()), 53.0, Some(t.in_game)).on_hover_text(&p.name);
-                    }
-                });
-            });
-        }
+        self.friends_card(ui, t, ctx, id);
         self.achievements_card(ui, t, ctx, id);
         self.dlc_strip(ui, t, ctx, id);
         // Workshop.
@@ -1204,6 +1192,65 @@ impl Library {
         });
     }
 
+    /// Ask which friends play this game, again when the answer gets old.
+    pub(crate) fn load_friends_play(&mut self, ctx: &mut Ctx, id: AppId) {
+        const EVERY: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+        if is_shortcut(id) || !ctx.state.online() || self.asked_friends_play.get(&id).is_some_and(|asked| asked.elapsed() < EVERY) {
+            return;
+        }
+        self.asked_friends_play.insert(id, std::time::Instant::now());
+        ctx.send(client::Command::LoadFriendsPlay { app_id: id });
+    }
+
+    /// Friends who play it, played it, own it or wish for it, like Steam's:
+    /// (key, title, friends), without the empty groups.
+    pub(crate) fn friend_groups(state: &client::State, id: AppId) -> Vec<(&'static str, &'static str, Vec<client::friends_play::Friend>)> {
+        let g = client::friends_play::groups(id, state.friend_list(), state.friends_play.get(&id));
+        let mut groups = vec![
+            ("playing", t!("Friends playing now"), g.playing),
+            ("recent", t!("Friends who played recently"), g.recent),
+            ("before", t!("Friends who played before"), g.before),
+            ("own", t!("Friends who own it"), g.own),
+            ("wishlist", t!("Friends who have it on their wishlist"), g.wishlist),
+        ];
+        groups.retain(|(.., friends)| !friends.is_empty());
+        groups
+    }
+
+    /// How long a friend has played: the past two weeks, then in all.
+    pub(crate) fn friend_times(f: &client::friends_play::Friend) -> Vec<String> {
+        let mut out = Vec::new();
+        if f.recent_minutes > 0 {
+            out.push(t!("{time} past 2 weeks", time = ui::playtime(f.recent_minutes)));
+        }
+        if f.total_minutes > 0 {
+            out.push(t!("{time} on record", time = ui::playtime(f.total_minutes)));
+        }
+        out
+    }
+
+    /// The friends in [`Self::friend_groups`]. Nothing drawn when there are none.
+    fn friends_card(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: AppId) {
+        let groups = Self::friend_groups(ctx.state, id);
+        if groups.is_empty() {
+            return;
+        }
+        w::card(t).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let mut first = true;
+            for (key, title, friends) in &groups {
+                if !std::mem::take(&mut first) {
+                    ui.add_space(t.spacing.md);
+                }
+                ui.label(w::body_l(t, *title, t.text));
+                ui.add_space(t.spacing.xs);
+                if let Some(who) = friends_row(ui, t, ui.scope_id().with(("game-friends", id, *key)), friends) {
+                    ctx.navigate("profile", Some(who.to_string()));
+                }
+            }
+        });
+    }
+
     /// Your achievements and the ones still locked (Figma "Frame 136" `713:7675`).
     fn achievements_card(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: AppId) {
         let Some(Ok(list)) = ctx.state.achievement_list.get(&id) else { return };
@@ -1267,6 +1314,39 @@ impl Library {
         recent.sort_by_key(|g| std::cmp::Reverse(g.1));
         recent.into_iter().map(|g| g.0).collect()
     }
+}
+
+/// A row of friends' pictures, the rest behind a "+N" that opens them all.
+/// Returns the friend clicked.
+fn friends_row(ui: &mut Ui, t: &Theme, id: egui::Id, friends: &[client::friends_play::Friend]) -> Option<model::SteamId> {
+    const SIZE: f32 = 53.0;
+    let gap = t.spacing.sm;
+    let fit = (((ui.available_width() + gap) / (SIZE + gap)).floor() as usize).max(2);
+    let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let shown = if open || friends.len() <= fit { friends.len() } else { fit - 1 };
+    let mut clicked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(gap);
+        for f in &friends[..shown] {
+            let p = &f.persona;
+            let tip = std::iter::once(p.display_name()).chain(Library::friend_times(f)).collect::<Vec<_>>().join("\n");
+            let status = Some(crate::shell::status_color(t, p));
+            if w::avatar(ui, t, &art::avatar(p.avatar_hash.as_deref()), SIZE, status).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                clicked = Some(p.steam_id);
+            }
+        }
+        if friends.len() > fit {
+            let (label, tip) = if open { (icons::CARET_UP.to_string(), t!("Show less")) } else { (format!("+{}", friends.len() - shown), t!("Show all")) };
+            let (r, resp) = ui.allocate_exact_size(Vec2::splat(SIZE), Sense::click());
+            ui.painter().circle_filled(r.center(), SIZE / 2.0, if resp.hovered() { t.surface_hover } else { t.raised });
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, label, t.typography.body_m.font(), t.text);
+            if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                open = !open;
+                ui.data_mut(|d| d.insert_temp(id, open));
+            }
+        }
+    });
+    clicked
 }
 
 /// Ready to play: installed, or a non-Steam game.
