@@ -40,6 +40,8 @@ mod offers;
 mod curators;
 #[path = "store_suggest.rs"]
 pub(crate) mod suggest;
+#[path = "store_client.rs"]
+mod like_client;
 #[path = "store_demo.rs"]
 pub mod demo;
 
@@ -94,6 +96,8 @@ pub struct Store {
     egui: egui::Context,
     api: StoreClient,
     front: Option<Shared<(Vec<Item>, Vec<Section>)>>,
+    /// The front page's artwork while a sale is on (Steam-like layout).
+    sale: Option<Shared<Option<store::SaleArt>>>,
     details: HashMap<AppId, Shared<Details>>,
     browse: HashMap<AppId, Shared<BrowseInfo>>,
     /// People playing each game right now, refreshed every minute.
@@ -196,6 +200,7 @@ impl Store {
             egui,
             api: StoreClient::default(),
             front: None,
+            sale: None,
             details: HashMap::new(),
             browse: HashMap::new(),
             players: HashMap::new(),
@@ -395,6 +400,7 @@ impl Store {
             self.api = self.api.with_locale(&country, &language);
             self.locale = (country, language);
             self.front = None;
+            self.sale = None;
             self.details.clear();
             self.browse.clear();
             // Browse results carry prices too: load them again in the new currency.
@@ -670,7 +676,11 @@ impl Extension for Store {
             let api = self.api.clone();
             self.front = Some(self.fetch(async move { api.front().await }));
         }
-        let bar = t.layout.page_bar;
+        let client = t.is_client(ui::theme::Area::Store);
+        if client {
+            self.client_bar(ui, &t, ctx);
+        }
+        let bar = t.layout.page_bar || client;
         egui::ScrollArea::vertical().id_salt(("store", view_key(&self.view))).auto_shrink([false, false]).show(ui, |ui| {
             match self.view.clone() {
                 View::App(id) if !self.allowed.contains(&id) && self.details_mature(id) => self.mature_gate(ui, &t, id),
@@ -682,6 +692,7 @@ impl Extension for Store {
                     self.app_page(ui, &t, ctx, id)
                 }
                 View::Discovery(pos) => self.discovery_page(ui, &t, ctx, pos),
+                View::Home if client => self.client_home(ui, &t, ctx),
                 view => {
                     // The design's widths: the home page's 1388, the lists' 1560.
                     let max = if view == View::Home { 1388.0 } else { 1560.0 };

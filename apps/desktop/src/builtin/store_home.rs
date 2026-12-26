@@ -413,6 +413,13 @@ impl Store {
         self.category_strip(ui, t, "home-categories", t.dense(240.0));
     }
 
+    /// Steam's picture for one of [`CATEGORIES`].
+    pub(super) fn category_picture(&self, slug: &str) -> String {
+        let (cc, lang) = &self.locale;
+        let path = if slug.contains('/') || slug == "freetoplay" { slug.to_string() } else { format!("category/{slug}") };
+        format!("https://store.fastly.steamstatic.com/categories/homepageimage/{path}?cc={cc}&l={lang}")
+    }
+
     /// Category tiles a page at a time, `tile` wide at most.
     pub(super) fn category_strip(&mut self, ui: &mut Ui, t: &Theme, key: &str, tile: f32) {
         let gap = t.dense(18.0);
@@ -426,12 +433,10 @@ impl Store {
         let (inner, turn) = shelf_frame(ui, t, key, th, pages > 1);
         let mut c = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Min)));
         c.spacing_mut().item_spacing.x = gap;
-        let (cc, lang) = self.locale.clone();
         let mut picked = None;
         for (tag, slug, english) in CATEGORIES.iter().skip(page * per).take(per) {
             let (r, resp) = c.allocate_exact_size(vec2(tw, th), Sense::click());
-            let path = if slug.contains('/') || *slug == "freetoplay" { slug.to_string() } else { format!("category/{slug}") };
-            let url = format!("https://store.fastly.steamstatic.com/categories/homepageimage/{path}?cc={cc}&l={lang}");
+            let url = self.category_picture(slug);
             w::image_or_skeleton(&c, t, r, &url, t.corner());
             let hover = c.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
             c.painter().rect_filled(r, t.corner(), w::mix(t.overlay_dark(2), t.overlay_dark(0), hover));
