@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.26.0](https://github.com/madonchik123/SteamInRust/compare/v0.25.0...v0.26.0) (2026-12-26)
+
+
+### New
+
+* game pages show friends who play, played, own or want the game, also in Big Picture ([#278](https://github.com/madonchik123/SteamInRust/issues/278)) ([cd868f4](https://github.com/madonchik123/SteamInRust/commit/cd868f450dc2b91f3e2dd65e107375d8cc12a5e8))
+
+
+### Fixes
+
+* your chosen status (Online, Away, Busy, Invisible, Offline) is kept across restarts ([#277](https://github.com/madonchik123/SteamInRust/issues/277)) ([7ca3df6](https://github.com/madonchik123/SteamInRust/commit/7ca3df6511d1a8847fd89bcf62f85194544c3cd4))
+
 ## [0.25.0](https://github.com/madonchik123/SteamInRust/compare/v0.24.1...v0.25.0) (2026-12-25)
 
 
