@@ -22,6 +22,13 @@ A game's `steam_api64.dll` never talks to Steam itself. It loads the
 `HKCU\Software\Valve\Steam\ActiveProcess\SteamClientDll64`, checks that the
 process in `ActiveProcess\pid` is alive, then uses Steam's C++ interfaces.
 
+The "is alive" check opens the process with `PROCESS_QUERY_INFORMATION`.
+Windows refuses that when an elevated program (such as a shell replacement
+running as administrator) started SteamInRust with the user's normal token,
+and the game says Steam is not running. So before each launch SteamInRust
+makes the same check on itself and, if refused, gives the signed-in user that
+one right (`crates/client/src/process_access.rs`).
+
 `crates/steamclient` is a Rust replacement for that DLL (same 41 exports as
 Valve's). For a launch, SteamInRust:
 
