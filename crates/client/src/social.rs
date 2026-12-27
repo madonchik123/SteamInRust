@@ -92,7 +92,7 @@ pub fn parse_comments(html: &str) -> Vec<model::Comment> {
             });
             let time = between(block, "data-timestamp=\"", "\"").and_then(|t| t.parse().ok()).unwrap_or(0);
             let text = crate::hub::element(block, "<div class=\"commentthread_comment_text\"")?.trim().to_string();
-            Some(model::Comment { id, author: account + BASE_ID, name: unescape(&name), avatar, time, html: text })
+            Some(model::Comment { id, author: account + BASE_ID, name: clean(&name), avatar, time, html: text })
         })
         .collect()
 }
@@ -527,6 +527,11 @@ mod tests {
         assert_eq!(list[0].time, 1788630100);
         assert_eq!(list[0].avatar.as_deref(), Some("https://avatars.example/a.jpg"));
         assert_eq!(list[0].html, "hello &amp; welcome");
+
+        let nick = r#"<div class="commentthread_comment responsive_body_text" id="comment_456"><div class="commentthread_comment_content"><div class="commentthread_comment_author"><a class="hoverunderline commentthread_author_link" href="x" data-miniprofile="2"><bdi>Toru <span class="nickname_block"><span class="nickname_name">Berkay</span></span></bdi></a><div class="commentthread_comment_timestamp" data-timestamp="1788630100">Sep 5</div></div><div class="commentthread_comment_text" id="comment_content_456">hi</div></div></div>"#;
+        let nick_list = super::parse_comments(nick);
+        assert_eq!(nick_list.len(), 1);
+        assert_eq!(nick_list[0].name, "Toru Berkay");
 
         let b = r#"<span class="friendPlayerLevelNum">18</span><span class="profile_xp_block_xp">XP 2,715</span><div class="profile_xp_block_remaining">85 XP to reach Level 19</div><div class="profile_xp_block_remaining_bar_progress" style="width: 58%"></div>
         <div class="badge_row is_link"><a class="badge_row_overlay" href="https://x/badges/13"></a><div class="badge_info_image"><img src="trans.gif" data-delayed-image="https://x/13.png" class="badge_icon"></div><div class="badge_info_description"><div class="badge_info_title">Power Player</div><div> 340 XP </div><div class="badge_info_unlocked"> Unlocked Oct 14 @ 10:06am </div></div><div style="clear: both;"></div></div>"#;

@@ -78,6 +78,11 @@ pub fn show(app: &mut SteamApp, ui: &mut Ui, actions: &mut Vec<Action>) {
         if page == "downloads" {
             crate::offline_ui::downloads_notice(app, ui, &t);
         }
+        // Register the page context menu hit-area BEFORE drawing the page so
+        // buttons, links, search inputs and selectable text always win
+        // hit-testing and cursor icons without flicker (#312, #313).
+        let page_bg = matches!(page.as_str(), "store" | "community" | "hub" | "workshop")
+            .then(|| ui.interact(ui.max_rect(), ui.scope_id().with("page-ctx-menu"), Sense::click()));
         let env = Env {
             state: &app.state,
             local: &app.local,
@@ -89,10 +94,8 @@ pub fn show(app: &mut SteamApp, ui: &mut Ui, actions: &mut Vec<Action>) {
         if !app.registry.show_page(&page, ui, env) {
             w::empty(ui, &t, icons::WARNING, "Page not found", &page);
         }
-        // Right-click page context menu for Store and Community (#303).
-        if matches!(page.as_str(), "store" | "community" | "hub" | "workshop") {
+        if let Some(bg) = page_bg {
             let url = page_url(&page, app.current_arg.as_deref());
-            let bg = ui.interact(ui.max_rect(), ui.scope_id().with("page-ctx-menu"), Sense::click());
             bg.context_menu(|ui| {
                 ui.set_min_width(210.0);
                 let back_on = !app.back.is_empty();

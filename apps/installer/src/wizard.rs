@@ -50,6 +50,9 @@ pub struct Wizard {
     need: u64,
     free: Option<(String, u64)>,
     styled: bool,
+    /// Set once the user confirms quitting so `ViewportCommand::Close` doesn't
+    /// re-trigger the confirmation prompt in a loop (#311).
+    quitting: bool,
 }
 
 /// Segoe UI, like every Windows setup; the app's fonts if it's missing.
@@ -126,6 +129,7 @@ impl Wizard {
             need: work::payload_size(),
             free: None,
             styled: false,
+            quitting: false,
         }
     }
 
@@ -174,10 +178,11 @@ impl Wizard {
         });
     }
 
-    fn cancel(&self, ctx: &egui::Context) {
+    fn cancel(&mut self, ctx: &egui::Context) {
         let title = if self.mode == Mode::Uninstall { t!("SteamInRust Uninstall") } else { t!("SteamInRust Setup") };
         let q = if self.mode == Mode::Uninstall { t!("Are you sure you want to quit SteamInRust Uninstall?") } else { t!("Are you sure you want to quit SteamInRust Setup?") };
         if ask(&title, &q, true) {
+            self.quitting = true;
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
     }
@@ -220,6 +225,7 @@ impl eframe::App for Wizard {
                 if ask(&title, &format!("{e}\n\n{}", t!("Click Yes to try again, or No to quit.")), true) {
                     self.start(&ctx);
                 } else {
+                    self.quitting = true;
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
             }
@@ -283,7 +289,7 @@ impl eframe::App for Wizard {
             self.cancel(&ctx);
         }
         // The window's close button asks the same question (not mid-install).
-        if ctx.input(|i| i.viewport().close_requested()) && self.page != Page::Finish {
+        if ctx.input(|i| i.viewport().close_requested()) && self.page != Page::Finish && !self.quitting {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             if !working {
                 self.cancel(&ctx);

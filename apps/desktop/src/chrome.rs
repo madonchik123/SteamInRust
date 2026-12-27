@@ -123,7 +123,7 @@ pub fn fix_frameless_windows() {}
 pub fn fix_mixed_dpi_drag() {
     use std::cell::Cell;
     use std::collections::HashMap;
-    use std::sync::{LazyLock, Mutex};
+    use std::sync::Mutex;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -136,15 +136,15 @@ pub fn fix_mixed_dpi_drag() {
         *last = Some(std::time::Instant::now());
     }
 
-    static ORIG_PROCS: LazyLock<Mutex<HashMap<isize, WNDPROC>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
     thread_local! {
         static DRAGGING_HWND: Cell<isize> = const { Cell::new(0) };
         static IN_DPI_CHANGE: Cell<bool> = const { Cell::new(false) };
+        static ORIG_PROCS: std::cell::RefCell<HashMap<isize, WNDPROC>> = std::cell::RefCell::new(HashMap::new());
     }
 
     unsafe extern "system" fn dpi_drag_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         let key = hwnd as isize;
-        let orig = ORIG_PROCS.lock().unwrap_or_else(|e| e.into_inner()).get(&key).copied().flatten();
+        let orig = ORIG_PROCS.with(|p| p.borrow().get(&key).copied().flatten());
         let call_orig = |h, m, w, l| unsafe {
             match orig {
                 Some(p) => CallWindowProcW(Some(p), h, m, w, l),
@@ -167,7 +167,7 @@ pub fn fix_mixed_dpi_drag() {
                 if DRAGGING_HWND.get() == key {
                     DRAGGING_HWND.set(0);
                 }
-                ORIG_PROCS.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+                ORIG_PROCS.with(|p| p.borrow_mut().remove(&key));
                 if let Some(p) = orig {
                     unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, p as *const () as isize) };
                 }
@@ -209,10 +209,10 @@ pub fn fix_mixed_dpi_drag() {
             if current == 0 || current == ours {
                 return 1;
             }
-            let mut procs = ORIG_PROCS.lock().unwrap_or_else(|e| e.into_inner());
             let prev: WNDPROC = std::mem::transmute(current);
-            procs.insert(hwnd as isize, prev);
-            drop(procs);
+            ORIG_PROCS.with(|p| {
+                p.borrow_mut().insert(hwnd as isize, prev);
+            });
             SetWindowLongPtrW(hwnd, GWLP_WNDPROC, ours);
             1
         }
