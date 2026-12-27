@@ -56,6 +56,10 @@ pub struct Prefs {
     pub toast_friend_online: bool,
     #[serde(default)]
     pub toast_friend_game: bool,
+    /// Dock the chat panel on the right side of the Friends & Chat window
+    /// (friends list on the left) instead of the default left side (#316).
+    #[serde(default)]
+    pub chat_on_right: bool,
     /// Offline mode was on at exit: start offline again, like Steam.
     pub wants_offline: bool,
     /// Start in offline mode by itself when Steam can't be reached.
@@ -211,6 +215,7 @@ impl Default for Prefs {
             toast_notifications: true,
             toast_friend_online: false,
             toast_friend_game: false,
+            chat_on_right: false,
             wants_offline: false,
             auto_offline: false,
             favorite_friends: Vec::new(),
@@ -418,6 +423,7 @@ impl SteamApp {
             toast_notifications: prefs.toast_notifications,
             toast_friend_online: prefs.toast_friend_online,
             toast_friend_game: prefs.toast_friend_game,
+            chat_on_right: prefs.chat_on_right,
             tray_icon: prefs.tray_icon,
             show_in_dock: prefs.show_in_dock,
             start_big_picture: prefs.bigpicture_start,
@@ -1513,6 +1519,7 @@ impl eframe::App for SteamApp {
             self.prefs.toast_notifications = f.toast_notifications;
             self.prefs.toast_friend_online = f.toast_friend_online;
             self.prefs.toast_friend_game = f.toast_friend_game;
+            self.prefs.chat_on_right = f.chat_on_right;
             self.prefs.fps_corner = f.fps_corner;
             if self.prefs.overlay_hotkey != f.overlay_hotkey || self.prefs.screenshot_hotkey != f.screenshot_hotkey {
                 self.prefs.overlay_hotkey = f.overlay_hotkey.clone();

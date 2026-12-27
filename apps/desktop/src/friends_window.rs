@@ -307,7 +307,7 @@ pub fn show(app: &mut SteamApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
                 }
             }
         }
-        let side = t.layout.friends_side;
+        let side = if app.prefs.chat_on_right { Side::Left } else { t.layout.friends_side };
         // With the list on the right, the window grows (and shrinks) on its
         // left, so the list stays where it was.
         if has_pane != app.friends_window.wide {
@@ -563,6 +563,13 @@ fn status_menu(app: &mut SteamApp, ui: &mut Ui, t: &Theme, me: &Persona) {
             if r.clicked() {
                 app.client.send(Command::SetPersonaState(s));
             }
+        }
+        w::menu_line(ui, t);
+        let label = if app.prefs.chat_on_right { t!("Dock chat on the left") } else { t!("Dock chat on the right") };
+        if w::menu_item(ui, t, icons::SWAP, label).clicked() {
+            let next = !app.prefs.chat_on_right;
+            app.prefs.chat_on_right = next;
+            app.shared_flags().lock().unwrap().chat_on_right = next;
         }
     });
 }

@@ -3697,3 +3697,10 @@
 "More Like This" = "Bunun Gibi Daha Fazla"
 "Full Controller Support" = "Tam Kontrolcü Desteği"
 "Partial Controller Support" = "Kısmi Kontrolcü Desteği"
+
+# --- Profile menu & chat docking (#316, #317) ---
+"Content" = "İçerik"
+"Dock chat panel on the right" = "Sohbet panelini sağa sabitle"
+"Place the friends list on the left and the active chat on the right." = "Arkadaş listesini solda, etkin sohbeti sağda konumlandır."
+"Dock chat on the left" = "Sohbeti sola sabitle"
+"Dock chat on the right" = "Sohbeti sağa sabitle"

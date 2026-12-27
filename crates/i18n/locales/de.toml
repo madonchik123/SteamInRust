@@ -3697,3 +3697,10 @@
 "More Like This" = "Ähnliche Produkte"
 "Full Controller Support" = "Volle Controller-Unterstützung"
 "Partial Controller Support" = "Teilweise Controller-Unterstützung"
+
+# --- Profile menu & chat docking (#316, #317) ---
+"Content" = "Inhalte"
+"Dock chat panel on the right" = "Chatbereich rechts andocken"
+"Place the friends list on the left and the active chat on the right." = "Freundesliste links und aktiven Chat rechts platzieren."
+"Dock chat on the left" = "Chat links andocken"
+"Dock chat on the right" = "Chat rechts andocken"

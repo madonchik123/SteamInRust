@@ -501,10 +501,13 @@ fn section_menu(app: &mut SteamApp, ui: &mut Ui, t: &Theme, section: &str, tab: 
             (icons::MONITOR, t!("Broadcasts").into(), crate::builtin::community_home::PAGE, Some("broadcasts")),
         ],
         "profile" => vec![
+            (icons::USERS, t!("Activity").into(), crate::builtin::community_home::PAGE, Some("friends")),
             (icons::USER_CIRCLE, t!("Profile").into(), "profile", None),
-            (icons::BACKPACK, t!("Inventory").into(), "inventory", None),
-            (icons::MEDAL, t!("Badges").into(), "profile", Some("badges")),
             (icons::USERS, t!("Friends").into(), "profile", Some("friends")),
+            (icons::USERS, t!("Groups").into(), "profile", Some("groups")),
+            (icons::IMAGE, t!("Content").into(), "profile", Some("screenshots")),
+            (icons::MEDAL, t!("Badges").into(), "profile", Some("badges")),
+            (icons::BACKPACK, t!("Inventory").into(), "inventory", None),
             (icons::PAINT, t!("Edit profile").into(), "profile", Some("edit")),
         ],
         "library" => vec![
@@ -515,7 +518,7 @@ fn section_menu(app: &mut SteamApp, ui: &mut Ui, t: &Theme, section: &str, tab: 
         _ => return,
     };
     let id = egui::Id::unique(("section-menu", section));
-    let Some(area) = hover_popup(ui, id, tab, |ui| {
+    let Some(area) = hover_popup(ui, id, t, tab, |ui| {
         let mut picked = None;
         for (icon, label, page, arg) in &items {
             if w::menu_item(ui, t, icon, label).clicked() {
@@ -540,14 +543,19 @@ fn section_menu(app: &mut SteamApp, ui: &mut Ui, t: &Theme, section: &str, tab: 
 /// A menu shown while the pointer is on `anchor` or on the menu itself,
 /// opening after a short pause (so passing over doesn't flash it), right
 /// under the anchor. `None` while closed; else what `add` returned.
-fn hover_popup<R>(ui: &mut Ui, id: egui::Id, anchor: &egui::Response, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+fn hover_popup<R>(ui: &mut Ui, id: egui::Id, theme: &Theme, anchor: &egui::Response, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     let now = ui.input(|i| i.time);
     let pointer = ui.input(|i| i.pointer.hover_pos());
     let popup_rect: Option<Rect> = ui.data(|d| d.get_temp(id.with("rect")));
     let over_popup = pointer.zip(popup_rect).is_some_and(|(p, r)| r.expand(4.0).contains(p));
     let over_anchor = pointer.is_some_and(|p| anchor.rect.contains(p)) && anchor.hovered();
+    let over_bridge = pointer.zip(popup_rect).is_some_and(|(p, r)| {
+        let min_x = anchor.rect.left().min(r.left());
+        let max_x = anchor.rect.right().max(r.right());
+        p.x >= min_x && p.x <= max_x && p.y >= anchor.rect.top() && p.y <= r.top() + 4.0
+    });
     let dismissed: bool = ui.data(|d| d.get_temp(id.with("dismissed"))).unwrap_or(false);
-    if !over_anchor && !over_popup {
+    if !over_anchor && !over_popup && !over_bridge {
         ui.data_mut(|d| {
             d.remove::<f64>(id);
             d.remove::<Rect>(id.with("rect"));
@@ -564,11 +572,17 @@ fn hover_popup<R>(ui: &mut Ui, id: egui::Id, anchor: &egui::Response, add: impl 
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
         return None;
     }
-    let t = ui.visuals().clone();
-    let pos = egui::pos2(anchor.rect.left() - 4.0, anchor.rect.bottom() - 8.0);
+    let v = ui.visuals().clone();
+    // Place cleanly below the trigger (and below the active tab underline in
+    // the client header), clamped inside the window width (#317).
+    let gap = if theme.is_client(Area::Header) { theme.px(10.0) } else { 2.0 };
+    let menu_w = 200.0;
+    let screen = ui.ctx().content_rect();
+    let pos_x = anchor.rect.left().clamp(screen.left() + 4.0, (screen.right() - menu_w - 16.0).max(screen.left() + 4.0));
+    let pos = egui::pos2(pos_x, anchor.rect.bottom() + gap);
     let area = egui::Area::new(id.with("area")).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
-        egui::Frame::menu(ui.style()).fill(t.window_fill).show(ui, |ui| {
-            ui.set_min_width(200.0);
+        egui::Frame::menu(ui.style()).fill(v.window_fill).show(ui, |ui| {
+            ui.set_min_width(menu_w);
             add(ui)
         })
         .inner

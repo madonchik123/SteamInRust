@@ -3697,3 +3697,10 @@
 "More Like This" = "Mais como este"
 "Full Controller Support" = "Compatibilidade total com controle"
 "Partial Controller Support" = "Compatibilidade parcial com controle"
+
+# --- Profile menu & chat docking (#316, #317) ---
+"Content" = "Conteúdo"
+"Dock chat panel on the right" = "Acoplar o painel de chat à direita"
+"Place the friends list on the left and the active chat on the right." = "Coloca a lista de amigos à esquerda e o chat ativo à direita."
+"Dock chat on the left" = "Acoplar chat à esquerda"
+"Dock chat on the right" = "Acoplar chat à direita"

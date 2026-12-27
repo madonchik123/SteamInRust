@@ -94,6 +94,8 @@ pub struct AppFlags {
     /// Optional Steam-style friend activity pop-ups (lower-right corner, even when minimized).
     pub toast_friend_online: bool,
     pub toast_friend_game: bool,
+    /// Dock the chat panel on the right side of Friends & Chat (#316).
+    pub chat_on_right: bool,
     /// Which version of the logo the tray icon shows.
     pub tray_icon: ui::brand::Logo,
     /// macOS: a Dock icon (off: the menu bar only).
@@ -243,7 +245,7 @@ impl Extension for Settings {
                     Section::Account | Section::Wallet if self.acct.view != Default::default() => self.acct.show(ui, &t, ctx),
                     Section::Account => self.account(ui, &t, ctx),
                     Section::Wallet => wallet(ui, &t, ctx, &mut self.acct),
-                    Section::Friends => friends_chat(ui, &t, ctx),
+                    Section::Friends => friends_chat(ui, &t, ctx, &self.flags),
                     Section::Family => group(ui, &t, t!("Family"), |ui| self.acct.family(ui, &t, ctx)),
                     Section::Security => security(ui, &t, ctx, &mut self.acct),
                     Section::Privacy => self.privacy(ui, &t, ctx),
@@ -997,7 +999,7 @@ fn tray_icon_picker(ui: &mut Ui, t: &Theme, flags: &SharedFlags) {
     flags.lock().unwrap().tray_icon = current;
 }
 
-fn friends_chat(ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
+fn friends_chat(ui: &mut Ui, t: &Theme, ctx: &mut Ctx, flags: &SharedFlags) {
     group(ui, t, t!("Friends & Chat"), |ui| {
         let code = (ctx.state.steam_id & 0xFFFF_FFFF).to_string();
         if text_row(ui, t, t!("Your friend code"), t!("Friends can add you with this code."), &code, t.accent, Some(t!("Copy"))) {
@@ -1010,6 +1012,14 @@ fn friends_chat(ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
         if text_row(ui, t, t!("Privacy"), t!("Who can see your status and send invites"), "", t.text_dim, Some(t!("Privacy settings"))) {
             ctx.navigate("settings", Some("privacy".into()));
         }
+        let mut f = flags.lock().unwrap();
+        switch_row(
+            ui,
+            t,
+            t!("Dock chat panel on the right"),
+            t!("Place the friends list on the left and the active chat on the right."),
+            &mut f.chat_on_right,
+        );
     });
     super::friends::voice_settings(ui, t, ctx);
 }

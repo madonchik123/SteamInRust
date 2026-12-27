@@ -3697,3 +3697,10 @@
 "More Like This" = "更多类似产品"
 "Full Controller Support" = "完全支持控制器"
 "Partial Controller Support" = "部分支持控制器"
+
+# --- Profile menu & chat docking (#316, #317) ---
+"Content" = "内容"
+"Dock chat panel on the right" = "将聊天面板停靠在右侧"
+"Place the friends list on the left and the active chat on the right." = "将好友列表放在左侧，当前聊天放在右侧。"
+"Dock chat on the left" = "将聊天停靠在左侧"
+"Dock chat on the right" = "将聊天停靠在右侧"

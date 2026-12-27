@@ -102,7 +102,7 @@ pub fn line(ui: &mut Ui, t: &Theme) {
 }
 
 pub fn menu(t: &Theme, r: &Response, add: impl FnOnce(&mut Ui)) {
-    egui::Popup::menu(r).width(t.px(230.0)).show(|ui| {
+    egui::Popup::menu(r).gap(t.px(4.0)).width(t.px(230.0)).show(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         add(ui)
     });
