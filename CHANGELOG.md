@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.28.0](https://github.com/madonchik123/SteamInRust/compare/v0.27.0...v0.28.0) (2026-12-27)
+
+
+### New
+
+* unread friends section, clear notifications, featured news card, family copies, and Big Picture overlay ([#293](https://github.com/madonchik123/SteamInRust/issues/293)) ([0185722](https://github.com/madonchik123/SteamInRust/commit/0185722d1e18bd4b4cd3bedba2fe5b0b47ed4d11))
+* updates change games in place, and a store search page, menus and scrolling like the official client ([#292](https://github.com/madonchik123/SteamInRust/issues/292)) ([3b6bed0](https://github.com/madonchik123/SteamInRust/commit/3b6bed0c1ab0a513fd91e713a0e55b62b909670b))
+
+
+### Fixes
+
+* PR [#292](https://github.com/madonchik123/SteamInRust/issues/292) edge cases, deferred Friends viewport, autoscroll, store page polish, overlay alt-tab, and Turkish translation ([#308](https://github.com/madonchik123/SteamInRust/issues/308)) ([f971a1b](https://github.com/madonchik123/SteamInRust/commit/f971a1b2b883e3c4552e9ad8aea5f036e0a798d8))
+* use theme tokens for Big Picture overlay radii and backdrop ([#295](https://github.com/madonchik123/SteamInRust/issues/295)) ([5bca4d3](https://github.com/madonchik123/SteamInRust/commit/5bca4d3a4753baeb46046e377c9012b126103128))
+
 ## [0.27.0](https://github.com/madonchik123/SteamInRust/compare/v0.26.0...v0.27.0) (2026-12-26)
 
 
