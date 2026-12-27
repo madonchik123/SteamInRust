@@ -3688,3 +3688,12 @@
 "View All" = "Ver todo"
 "{n} friends want this game" = "{n} amigos desean este juego"
 "Friends who own it: {n}" = "Amigos que lo tienen: {n}"
+
+# --- Store page: Early Access, achievements, More Like This (#299, #300) ---
+"Includes {n} Steam Achievements" = "Incluye {n} logros de Steam"
+"View all {n}" = "Ver los {n}"
+"Early Access Game" = "Juego en acceso anticipado"
+"What the developers have to say:" = "Lo que dicen los desarrolladores:"
+"More Like This" = "Más como esto"
+"Full Controller Support" = "Compatibilidad total con mando"
+"Partial Controller Support" = "Compatibilidad parcial con mando"

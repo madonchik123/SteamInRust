@@ -1031,7 +1031,7 @@ pub fn parse_group(xml: &str) -> Result<Group, String> {
     let Some(details) = between(xml, "<groupDetails>", "</groupDetails>") else {
         return Err("Steam didn't send this group. It may be private or gone.".into());
     };
-    let num = |s: &str, tag: &str| xml_field(s, tag).replace(',', "").parse().unwrap_or(0);
+    let num = |s: &str, tag: &str| xml_field(s, tag).chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0);
     let id = xml_field(xml, "groupID64").parse().map_err(|_| "Steam didn't send this group".to_string())?;
     let members = between(xml, "<members>", "</members>").unwrap_or_default();
     let member_ids = members.split("<steamID64>").skip(1).filter_map(|m| m.split('<').next()?.trim().parse().ok()).collect();

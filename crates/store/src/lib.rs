@@ -130,6 +130,12 @@ pub struct Details {
     pub platforms: (bool, bool, bool),
     pub languages: String,
     pub website: Option<String>,
+    /// Support website URL from `support_info`.
+    pub support_url: Option<String>,
+    /// Controller support level from `appdetails` (`"full"` or `"partial"`).
+    pub controller_support: Option<String>,
+    /// Steam achievements summary and highlighted icons from `appdetails`.
+    pub achievements: Option<AchievementsPreview>,
     /// Steam content descriptor ids (1 = some nudity, 2 = violence/gore,
     /// 3 = adult-only sexual content, 4 = frequent nudity, 5 = mature).
     pub content_descriptors: Vec<u32>,
@@ -146,6 +152,167 @@ pub struct Details {
 pub struct Screenshot {
     pub thumb: String,
     pub full: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AchievementHighlight {
+    pub name: String,
+    pub icon: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AchievementsPreview {
+    pub total: u32,
+    pub highlighted: Vec<AchievementHighlight>,
+}
+
+/// Early Access notice and developer Q&A ("What the developers have to say").
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EarlyAccess {
+    pub subtitle: String,
+    pub note: String,
+    pub qa: Vec<(String, String)>,
+}
+
+/// Extra blocks parsed from a game's public Steam store HTML page (#299, #300).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppPageExtras {
+    pub early_access: Option<EarlyAccess>,
+    pub more_like_this: Vec<AppId>,
+    /// `(label, url)` for external social links (X/Twitter, Discord, YouTube, etc.).
+    pub social_links: Vec<(String, String)>,
+}
+
+impl AppPageExtras {
+    /// Parse Early Access Q&A, "More Like This" app IDs, and social links from
+    /// a `store.steampowered.com/app/<id>/` HTML page.
+    pub fn from_page(page: &str) -> Self {
+        Self {
+            early_access: parse_early_access(page),
+            more_like_this: parse_more_like_this(page),
+            social_links: parse_social_links(page),
+        }
+    }
+}
+
+fn html_between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
+    let a = s.find(start)? + start.len();
+    let b = s[a..].find(end)? + a;
+    Some(&s[a..b])
+}
+
+fn parse_early_access(page: &str) -> Option<EarlyAccess> {
+    let start = page.find("id=\"earlyAccessHeader\"")?;
+    let rest = &page[start..];
+    let end = rest.find("id=\"game_area_purchase\"")
+        .or_else(|| rest.find("<!-- /devnotes_expander -->"))
+        .unwrap_or_else(|| rest.len().min(12_000));
+    let section = &rest[..end];
+    let subtitle = html_between(section, "class=\"inset subtitle\">", "</p>")
+        .map(html::text)
+        .unwrap_or_default();
+    let note = html_between(section, "<p><span>", "</p>")
+        .map(|raw| {
+            // Drop the trailing "Learn more" anchor if present.
+            let body = raw.split("<a ").next().unwrap_or(raw);
+            html::text(&format!("<span>{body}"))
+        })
+        .unwrap_or_default();
+    let mut qa = Vec::new();
+    let expander = html_between(section, "id=\"devnotes_expander\">", "</div>")
+        .or_else(|| section.split("id=\"devnotes_expander\">").nth(1))
+        .unwrap_or_default();
+    for part in expander.split("<h3>").skip(1) {
+        let Some((q_raw, a_raw)) = part.split_once("</h3>") else { continue };
+        let q = html::text(q_raw).trim().to_string();
+        let a = html::text(a_raw).trim().to_string();
+        if !q.is_empty() && !a.is_empty() {
+            qa.push((q, a));
+        }
+    }
+    if subtitle.is_empty() && note.is_empty() && qa.is_empty() {
+        return None;
+    }
+    Some(EarlyAccess { subtitle, note, qa })
+}
+
+fn parse_more_like_this(page: &str) -> Vec<AppId> {
+    for marker in ["more_like_this_carousel", "More like "] {
+        let Some(pos) = page.find(marker) else { continue };
+        // Look backward briefly for `data-props="` containing this carousel.
+        let back = page[..pos].rfind("data-props=\"").filter(|i| pos - *i < 800);
+        let Some(start) = back.map(|i| i + "data-props=\"".len()) else { continue };
+        let Some(end_rel) = page[start..].find('"') else { continue };
+        let unescaped = page[start..start + end_rel].replace("&quot;", "\"").replace("&amp;", "&");
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&unescaped) else { continue };
+        if let Some(arr) = v.get("appIDs").and_then(|a| a.as_array()) {
+            let mut ids = Vec::new();
+            for item in arr {
+                if let Some(id) = item.as_u64().and_then(|n| u32::try_from(n).ok()) {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+            if !ids.is_empty() {
+                return ids;
+            }
+        }
+    }
+    Vec::new()
+}
+
+fn parse_social_links(page: &str) -> Vec<(String, String)> {
+    const DOMAINS: &[(&str, &str)] = &[
+        ("twitter.com/", "X / Twitter"),
+        ("x.com/", "X / Twitter"),
+        ("discord.gg/", "Discord"),
+        ("discord.com/invite/", "Discord"),
+        ("youtube.com/", "YouTube"),
+        ("twitch.tv/", "Twitch"),
+        ("reddit.com/r/", "Reddit"),
+        ("facebook.com/", "Facebook"),
+        ("instagram.com/", "Instagram"),
+    ];
+    let mut out = Vec::new();
+    let mut seen_labels = std::collections::HashSet::new();
+    for part in page.split("class=\"linkbar").skip(1) {
+        let chunk = &part[..part.len().min(400)];
+        let Some(href) = html_between(chunk, "href=\"", "\"") else { continue };
+        let raw = html::text(href);
+        let target = raw
+            .split("linkfilter/?u=")
+            .nth(1)
+            .or_else(|| raw.split("linkfilter/?url=").nth(1))
+            .map(percent_decode)
+            .unwrap_or(raw);
+        let Some(url) = html::valid_http_url(&target) else { continue };
+        let lower = url.to_lowercase();
+        if let Some((_, label)) = DOMAINS.iter().find(|(d, _)| lower.contains(d)) {
+            if seen_labels.insert(*label) {
+                out.push(((*label).to_string(), url));
+            }
+        }
+    }
+    out
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = ((bytes[i + 1] as char).to_digit(16), (bytes[i + 2] as char).to_digit(16)) {
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[derive(Clone)]
@@ -217,6 +384,23 @@ impl StoreClient {
         let q = [("cc", &self.country), ("l", &self.language)];
         let html = self.http.get("https://store.steampowered.com/").query(&q).send().await?.error_for_status()?.text().await?;
         Ok(SaleArt::from_page(&html))
+    }
+
+    /// Extra sections from a game's public store page HTML: Early Access Q&A,
+    /// "More Like This" recommendations, and social links (#299, #300).
+    pub async fn app_page_extras(&self, id: AppId) -> Result<AppPageExtras> {
+        let q = [("cc", &self.country), ("l", &self.language)];
+        let html = self
+            .http
+            .get(format!("https://store.steampowered.com/app/{id}/"))
+            .header("Cookie", "birthtime=0; wants_mature_content=1; lastagecheckage=1-0-1990")
+            .query(&q)
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await?;
+        Ok(AppPageExtras::from_page(&html))
     }
 
     /// Everything by one developer or publisher (`kind` is "developer" or
@@ -355,6 +539,17 @@ impl StoreClient {
             platforms: d.platforms.map(|p| (p.windows, p.mac, p.linux)).unwrap_or((true, false, false)),
             languages: html::text(&d.supported_languages),
             website: d.website.and_then(|w| html::valid_http_url(&w)),
+            support_url: d.support_info.and_then(|s| html::valid_http_url(&s.url)),
+            controller_support: d.controller_support.filter(|s| !s.is_empty()),
+            achievements: d.achievements.filter(|a| a.total > 0).map(|a| AchievementsPreview {
+                total: a.total,
+                highlighted: a
+                    .highlighted
+                    .into_iter()
+                    .take(4)
+                    .filter_map(|h| Some(AchievementHighlight { name: h.name, icon: html::valid_http_url(&h.path)? }))
+                    .collect(),
+            }),
             content_descriptors: d.content_descriptors.as_ref().map(|c| c.ids.clone()).unwrap_or_default(),
             content_notes: d.content_descriptors.and_then(|c| c.notes).filter(|n| !n.is_empty()),
             package_id: d
@@ -537,6 +732,9 @@ struct RawDetails {
     #[serde(default)]
     supported_languages: String,
     website: Option<String>,
+    support_info: Option<RawSupportInfo>,
+    controller_support: Option<String>,
+    achievements: Option<RawAchievements>,
     content_descriptors: Option<RawDescriptors>,
     #[serde(default)]
     packages: Vec<u32>,
@@ -604,6 +802,25 @@ struct RawMeta {
 struct RawRecs {
     total: u64,
 }
+#[derive(Deserialize)]
+struct RawSupportInfo {
+    #[serde(default)]
+    url: String,
+}
+#[derive(Deserialize)]
+struct RawAchievements {
+    #[serde(default)]
+    total: u32,
+    #[serde(default)]
+    highlighted: Vec<RawAchievementItem>,
+}
+#[derive(Deserialize)]
+struct RawAchievementItem {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    path: String,
+}
 
 #[cfg(test)]
 mod tests {
@@ -645,5 +862,44 @@ mod tests {
         });
         assert!(item.header.starts_with("https://"));
         assert_eq!(item.large, None);
+    }
+
+    #[test]
+    fn early_access_and_extras_from_store_page() {
+        let html = r#"
+            <div id="earlyAccessHeader" class="early_access_header">
+              <div class="heading">
+                <h2 class="inset">Early Access Game</h2>
+                <p class="inset subtitle">Get instant access and start playing.</p>
+                <p><span>Note:</span> Games in Early Access are not complete. <a href="https://store.steampowered.com/earlyaccessfaq/">Learn more</a></p>
+              </div>
+              <div id="earlyAccessBody" class="devnotes">
+                <div id="devnotes_expander">
+                  <h3>Why Early Access?</h3>
+                  “We want player feedback.”
+                  <h3>How long?</h3>
+                  “About a year.”
+                </div> <!-- /devnotes_expander -->
+              </div>
+            </div>
+            <div data-featuretarget="storeitems-carousel" data-props="{&quot;title&quot;:&quot;More like Test&quot;,&quot;appIDs&quot;:[361420,648800,361420,252490],&quot;navKey&quot;:&quot;more_like_this_carousel&quot;}"></div>
+            <a class="linkbar" href="https://steamcommunity.com/linkfilter/?u=https%3A%2F%2Fdiscord.gg%2Ftestgame">Discord</a>
+            <a class="linkbar" href="https://x.com/testgame">X</a>
+            <a class="linkbar" href="javascript:alert(1)">Bad</a>
+        "#;
+        let extras = super::AppPageExtras::from_page(html);
+        let ea = extras.early_access.unwrap();
+        assert_eq!(ea.subtitle, "Get instant access and start playing.");
+        assert_eq!(ea.qa.len(), 2);
+        assert_eq!(ea.qa[0].0, "Why Early Access?");
+        assert_eq!(ea.qa[0].1, "“We want player feedback.”");
+        assert_eq!(extras.more_like_this, vec![361420, 648800, 252490]);
+        assert_eq!(
+            extras.social_links,
+            vec![
+                ("Discord".into(), "https://discord.gg/testgame".into()),
+                ("X / Twitter".into(), "https://x.com/testgame".into()),
+            ]
+        );
     }
 }

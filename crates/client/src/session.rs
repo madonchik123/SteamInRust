@@ -2890,7 +2890,7 @@ impl Online {
                     .join(", ");
                 info.member_since = Some(r.time_created() as u64).filter(|t| *t > 0);
             }
-            (info.visibility, info.vac_banned) = public_summary(steam_id).await;
+            (info.visibility, info.vac_banned, info.country_code) = public_summary(steam_id).await;
             sink(Event::Profile(info));
         });
     }
@@ -4340,26 +4340,45 @@ fn econ_item(owner: SteamId, a: &CEconAsset, d: &CEconItemDescription) -> model:
     }
 }
 
-/// A profile's community visibility, from its public XML summary.
-/// Visibility and VAC status from the profile's public XML summary.
-async fn public_summary(steam_id: SteamId) -> (model::Visibility, bool) {
+/// Visibility, VAC status, and country code from the profile's public pages.
+async fn public_summary(steam_id: SteamId) -> (model::Visibility, bool, Option<String>) {
     static HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     let http = HTTP.get_or_init(|| reqwest::Client::builder().timeout(Duration::from_secs(10)).build().unwrap_or_default());
-    let url = format!("https://steamcommunity.com/profiles/{steam_id}/?xml=1");
-    let Ok(body) = async { http.get(url).send().await?.text().await }.await else { return (model::Visibility::Unknown, false) };
-    let tag = |name: &str| -> Option<String> {
-        let open = format!("<{name}>");
-        let start = body.find(&open)? + open.len();
-        let end = body[start..].find('<')? + start;
-        Some(body[start..end].trim().to_string())
+    let xml_url = format!("https://steamcommunity.com/profiles/{steam_id}/?xml=1");
+    let html_url = format!("https://steamcommunity.com/profiles/{steam_id}/");
+    let (xml, html) = tokio::join!(
+        async { http.get(xml_url).send().await?.text().await },
+        async { http.get(html_url).send().await?.text().await },
+    );
+    let (vis, vac) = match xml {
+        Ok(body) => {
+            let tag = |name: &str| -> Option<String> {
+                let open = format!("<{name}>");
+                let start = body.find(&open)? + open.len();
+                let end = body[start..].find('<')? + start;
+                Some(body[start..end].trim().to_string())
+            };
+            let vis = match tag("visibilityState").as_deref() {
+                Some("3") => model::Visibility::Public,
+                Some("2") => model::Visibility::FriendsOnly,
+                Some("1") => model::Visibility::Private,
+                _ => model::Visibility::Unknown,
+            };
+            (vis, tag("vacBanned").as_deref() == Some("1"))
+        }
+        Err(_) => (model::Visibility::Unknown, false),
     };
-    let vis = match tag("visibilityState").as_deref() {
-        Some("3") => model::Visibility::Public,
-        Some("2") => model::Visibility::FriendsOnly,
-        Some("1") => model::Visibility::Private,
-        _ => model::Visibility::Unknown,
-    };
-    (vis, tag("vacBanned").as_deref() == Some("1"))
+    let country = html.ok().and_then(|body| parse_country_flag(&body));
+    (vis, vac, country)
+}
+
+/// Extracts the two-letter ISO country code from Steam's `countryflags/XX.gif`.
+fn parse_country_flag(html: &str) -> Option<String> {
+    html.split("countryflags/")
+        .nth(1)
+        .and_then(|rest| rest.split('.').next())
+        .filter(|c| c.len() == 2 && c.chars().all(|ch| ch.is_ascii_alphabetic()))
+        .map(|c| c.to_lowercase())
 }
 
 

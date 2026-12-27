@@ -129,8 +129,17 @@ fn header(ui: &mut Ui, t: &Theme, d: &FrameData, side_at: f32, side: f32, go: &m
     let mut y = 83.0;
     if let Some(i) = &d.info {
         let place: Vec<&str> = [i.real_name.as_str(), i.location.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
-        if !place.is_empty() {
-            line_of_text(ui, at(216.0, y), &place.join("     "), w::font(t.px(13.0)), t.text, width);
+        if !place.is_empty() || i.country_code.is_some() {
+            let mut x_off = 0.0;
+            if let Some(cc) = i.country_code.as_deref() {
+                let url = format!("https://community.fastly.steamstatic.com/public/images/countryflags/{cc}.gif");
+                let fr = Rect::from_min_size(at(216.0, y - 5.5), vec2(t.px(16.0), t.px(11.0)));
+                w::paint_cover(ui, fr, &url, CornerRadius::ZERO);
+                x_off = 22.0;
+            }
+            if !place.is_empty() {
+                line_of_text(ui, at(216.0 + x_off, y), &place.join("     "), w::font(t.px(13.0)), t.text, width - t.px(x_off));
+            }
         }
         y += 28.0;
         let summary = i.summary.trim();
@@ -138,7 +147,7 @@ fn header(ui: &mut Ui, t: &Theme, d: &FrameData, side_at: f32, side: f32, go: &m
         let area = Rect::from_min_size(at(216.0, y), vec2(width, t.px(56.0)));
         let mut c = ui.new_child(UiBuilder::new().max_rect(area));
         c.set_clip_rect(area.intersect(ui.clip_rect()));
-        let used = w::markup_label(&mut c, &text, t.px(13.0), t.text).rect;
+        let used = super::summary_with_emoticons(&mut c, t, &text, t.px(13.0), t.text).rect;
         y += (used.height() / t.px(1.0)).min(56.0) + 14.0;
         if text_link(ui, "profile-info", at(216.0, y), t!("View more info"), w::font_medium(t.px(13.0)), vec2(4.0, 4.0), |h| w::mix(t.text, t.on_accent, h)).clicked() {
             ui.data_mut(|m| m.insert_temp(info_id(d.id), true));

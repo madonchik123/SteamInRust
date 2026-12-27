@@ -70,11 +70,15 @@ impl Store {
             let total = ui.available_width();
             let right_w = (total * 451.0 / 1567.0).clamp(300.0, 451.0);
             let left_w = total - right_w - gap;
+            let extras = self.app_extras(id);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing = vec2(gap, t.dense(12.0));
                 ui.vertical(|ui| {
                     ui.set_width(left_w);
                     self.buy_blocks(ui, t, ctx, id, &d);
+                    if let Some(ea) = extras.as_ref().and_then(|x| x.early_access.as_ref()) {
+                        self.early_access_section(ui, t, id, ea);
+                    }
                     self.dlc_section(ui, t, ctx, id, &d);
                     self.events_section(ui, t, ctx, id);
                     if !d.is_free {
@@ -98,11 +102,16 @@ impl Store {
                     self.curators_for_app(ui, t, id);
                     self.app_offers(ui, t, id, d.package_id);
                     self.features(ui, t, &d);
+                    self.achievements_block(ui, t, ctx, id, &d);
                     self.languages_block(ui, t, id, &d);
                     self.point_items(ui, t, id);
-                    self.links(ui, t, ctx, id, &d);
+                    self.links(ui, t, ctx, id, &d, extras.as_ref());
                 });
             });
+            if let Some(ids) = extras.as_ref().map(|x| x.more_like_this.as_slice()).filter(|l| !l.is_empty()) {
+                ui.add_space(t.dense(18.0));
+                self.more_like_section(ui, t, id, ids);
+            }
             ui.add_space(t.dense(60.0));
             self.review_list(ui, t, ctx, id);
         });
@@ -347,13 +356,25 @@ impl Store {
 
     /// The features (Figma `417:2997`): a row per Steam feature.
     fn features(&mut self, ui: &mut Ui, t: &Theme, d: &Details) {
-        if d.categories.is_empty() {
+        let ctrl_label = match d.controller_support.as_deref() {
+            Some("full") if !d.categories.iter().any(|c| c.to_lowercase().contains("controller") || c.to_lowercase().contains("контрол")) => Some(t!("Full Controller Support")),
+            Some("partial") if !d.categories.iter().any(|c| c.to_lowercase().contains("controller") || c.to_lowercase().contains("контрол")) => Some(t!("Partial Controller Support")),
+            _ => None,
+        };
+        if d.categories.is_empty() && ctrl_label.is_none() {
             return;
         }
         block(t).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = t.dense(7.0);
             ui.label(w::body_m(t, t!("Features"), t.text_dim));
+            if let Some(lbl) = ctrl_label {
+                fill_row(ui, t, |ui| {
+                    ui.label(w::body_l(t, icons::CONTROLLER, t.accent));
+                    ui.add_space(t.spacing.xs);
+                    ui.label(w::body_s(t, lbl, t.accent));
+                });
+            }
             for c in &d.categories {
                 fill_row(ui, t, |ui| {
                     ui.label(w::body_l(t, feature_icon(c), t.accent));
@@ -362,6 +383,124 @@ impl Store {
                 });
             }
         });
+    }
+
+    /// Achievements summary and highlighted icons (#300).
+    fn achievements_block(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: AppId, d: &Details) {
+        let Some(ach) = &d.achievements else { return };
+        let mut open = false;
+        block(t).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = t.dense(8.0);
+            ui.label(w::body_l(t, t!("Includes {n} Steam Achievements", n = ach.total), t.text_dim));
+            if !ach.highlighted.is_empty() {
+                let size = ((ui.available_width() - 3.0 * t.dense(7.0)) / 4.0).floor().min(t.dense(48.0));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = t.dense(7.0);
+                    for a in ach.highlighted.iter().take(4) {
+                        let (r, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
+                        if !w::paint_cover(ui, r, &a.icon, t.corner_small()) {
+                            w::skeleton(ui, t, r, t.corner_small());
+                        }
+                        super::more::hover_wash(ui, t, r, &resp);
+                        open |= resp.on_hover_text(&a.name).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+                    }
+                });
+            }
+            if fill_row(ui, t, |ui| {
+                ui.label(w::body_s(t, format!("{}  {}", icons::TROPHY, t!("View all {n}", n = ach.total)), t.accent));
+            })
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+            {
+                open = true;
+            }
+        });
+        if open {
+            ctx.navigate("hub", Some(format!("{id}/achievements")));
+        }
+    }
+
+    /// Early Access notice and developer Q&A (#299).
+    fn early_access_section(&mut self, ui: &mut Ui, t: &Theme, id: AppId, ea: &store::EarlyAccess) {
+        let exp_id = ui.scope_id().with(("ea-expanded", id));
+        let mut expanded = ui.data(|d| d.get_temp::<bool>(exp_id)).unwrap_or(false);
+        block(t).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = t.dense(8.0);
+            ui.label(w::heading_s(t, t!("Early Access Game"), t.accent));
+            if !ea.subtitle.is_empty() {
+                ui.add(egui::Label::new(w::body_m(t, &ea.subtitle, t.text)).wrap());
+            }
+            if !ea.note.is_empty() {
+                ui.add(egui::Label::new(w::body_s(t, &ea.note, t.text_dim)).wrap());
+            }
+            if !ea.qa.is_empty() {
+                ui.add_space(t.dense(4.0));
+                ui.label(w::text_semibold(t!("What the developers have to say:"), t.typography.body_m.size, t.text));
+                let limit = if expanded { ea.qa.len() } else { 2.min(ea.qa.len()) };
+                for (q, a) in &ea.qa[..limit] {
+                    ui.add_space(t.dense(4.0));
+                    ui.add(egui::Label::new(w::text_semibold(q, t.typography.body_m.size, t.accent)).wrap());
+                    ui.add(egui::Label::new(w::body_s(t, a, t.text_dim)).wrap().selectable(true));
+                }
+                if ea.qa.len() > 2 {
+                    let label = if expanded { t!("Show less") } else { t!("Read more") };
+                    if super::link(ui, t, label, t.typography.body_s.size, t.accent).clicked() {
+                        expanded = !expanded;
+                        ui.data_mut(|d| d.insert_temp(exp_id, expanded));
+                    }
+                }
+            }
+        });
+    }
+
+    /// "More Like This" related games row (#300).
+    fn more_like_section(&mut self, ui: &mut Ui, t: &Theme, id: AppId, ids: &[AppId]) {
+        let Some(items) = self.more_like_items(id, ids) else { return };
+        if items.is_empty() {
+            return;
+        }
+        let mut open = None;
+        block(t).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = t.dense(10.0);
+            ui.label(w::heading_s(t, t!("More Like This"), t.text));
+            let gap = t.dense(10.0);
+            let cols = 4usize.min(items.len());
+            let cw = ((ui.available_width() - gap * (cols.saturating_sub(1) as f32)) / cols.max(1) as f32).max(140.0);
+            let ch_img = (cw * 215.0 / 460.0).round();
+            let card_h = ch_img + t.dense(48.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for item in items.iter().take(4) {
+                    let (rect, resp) = ui.allocate_exact_size(vec2(cw, card_h), Sense::click());
+                    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+                    ui.painter().rect_filled(rect, t.corner_small(), w::mix(t.raised, t.surface_hover, hover * 0.6));
+                    let img = Rect::from_min_size(rect.min, vec2(cw, ch_img));
+                    w::image_or_skeleton(ui, t, img, &item.header, t.corner_small());
+                    let mut name_job = egui::text::LayoutJob::simple(item.name.clone(), t.typography.body_s.font(), t.text, cw - t.dense(16.0));
+                    name_job.wrap.max_rows = 1;
+                    name_job.wrap.overflow_character = Some('…');
+                    let g = ui.painter().layout_job(name_job);
+                    ui.painter().galley(pos2(rect.left() + t.dense(8.0), img.bottom() + t.dense(6.0)), g, t.text);
+                    let price_str = if item.price.final_ == Some(0) {
+                        t!("Free").to_string()
+                    } else {
+                        item.formatted_price.clone().unwrap_or_else(|| item.price.label())
+                    };
+                    if !price_str.is_empty() {
+                        ui.painter().text(pos2(rect.left() + t.dense(8.0), rect.bottom() - t.dense(8.0)), Align2::LEFT_BOTTOM, price_str, t.typography.caption.font(), t.accent);
+                    }
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        open = Some(item.app_id);
+                    }
+                }
+            });
+        });
+        if let Some(app) = open {
+            self.open(View::App(app));
+        }
     }
 
     fn languages_block(&mut self, ui: &mut Ui, t: &Theme, id: AppId, d: &Details) {
@@ -543,7 +682,7 @@ impl Store {
     }
 
     /// Where else to go for the game (Figma "Links").
-    fn links(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: AppId, d: &Details) {
+    fn links(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: AppId, d: &Details, extras: Option<&store::AppPageExtras>) {
         block(t).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = t.dense(7.0);
@@ -570,6 +709,26 @@ impl Store {
                 .clicked()
                 {
                     crate::links::open_http(site);
+                }
+            }
+            if let Some(support) = &d.support_url {
+                if fill_row(ui, t, |ui| {
+                    ui.label(w::body_s(t, format!("{}  {}", t!("Support"), icons::EXTERNAL), t.text));
+                })
+                .clicked()
+                {
+                    crate::links::open_http(support);
+                }
+            }
+            if let Some(extra) = extras {
+                for (label, url) in &extra.social_links {
+                    if fill_row(ui, t, |ui| {
+                        ui.label(w::body_s(t, format!("{label}  {}", icons::EXTERNAL), t.text));
+                    })
+                    .clicked()
+                    {
+                        crate::links::open_http(url);
+                    }
                 }
             }
             if d.categories.iter().any(|c| c.to_lowercase().contains("achiev")) {

@@ -397,8 +397,8 @@ pub fn parse_groups(xml: &str) -> Vec<model::ProfileGroup> {
                 url: field(g, "groupURL"),
                 headline: field(g, "headline"),
                 avatar: field(g, "avatarMedium"),
-                members: field(g, "memberCount").replace(',', "").parse().unwrap_or(0),
-                online: field(g, "membersOnline").replace(',', "").parse().unwrap_or(0),
+                members: field(g, "memberCount").chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0),
+                online: field(g, "membersOnline").chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0),
                 primary: g.starts_with("isPrimary=\"1\""),
             })
         })

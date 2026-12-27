@@ -664,6 +664,9 @@ pub struct ProfileInfo {
     pub real_name: String,
     pub summary: String,
     pub location: String,
+    /// Two-letter ISO country code for the profile flag (from the public profile).
+    #[serde(default)]
+    pub country_code: Option<String>,
     /// Unix seconds.
     pub member_since: Option<u64>,
     /// Who can see this profile's games, inventory and friends.

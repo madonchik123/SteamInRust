@@ -153,6 +153,10 @@ impl Extension for Profile {
             // changed the wall's visibility or who can post since last time.
             self.comments_requested.clear();
         }
+        if self.sub == Sub::Groups {
+            // Allow retrying groups if a previous fetch failed.
+            self.lists_requested.retain(|(_, kind)| *kind != "groups");
+        }
         self.badge_open = None;
         // "<id>/badges/<app>": that game's badge.
         if let (Some(id), Some(app)) = (self.viewing, parts.next().and_then(|a| a.parse::<u32>().ok())) {
@@ -238,6 +242,63 @@ pub(super) enum Sub {
     /// Your wishlist, and someone's inventory, inside the profile.
     Wishlist,
     Inventory,
+}
+
+/// Show a profile summary preserving BBCode markup while rendering Steam
+/// `:emoticon:` / `ːemoticonː` codes inline (#304).
+pub(super) fn summary_with_emoticons(ui: &mut Ui, t: &Theme, text: &str, size: f32, color: egui::Color32) -> egui::Response {
+    let parts = model::chat::rich(text);
+    if !parts.iter().any(|p| matches!(p, model::chat::Part::Emoticon(_))) {
+        return w::markup_label(ui, text, size, color);
+    }
+    let emote_size = (size * 1.25).round();
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let mut line: Vec<model::chat::Part> = Vec::new();
+        let flush = |ui: &mut Ui, segs: &mut Vec<model::chat::Part>| {
+            if segs.is_empty() {
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for p in segs.drain(..) {
+                    match p {
+                        model::chat::Part::Emoticon(name) => {
+                            super::emoticons::inline(ui, t, &name, emote_size, false);
+                        }
+                        model::chat::Part::Text(s) => {
+                            ui.add(egui::Label::new(w::text(s, size, color)).wrap());
+                        }
+                        model::chat::Part::Link { url, text } => {
+                            let r = ui.add(egui::Label::new(w::text(text, size, t.accent)).sense(Sense::click()));
+                            if r.on_hover_text(&url).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                crate::links::open_http(&url);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        };
+        for part in parts {
+            match part {
+                model::chat::Part::Text(s) => {
+                    let mut chunks = s.split('\n').peekable();
+                    while let Some(c) = chunks.next() {
+                        if !c.is_empty() {
+                            line.push(model::chat::Part::Text(c.to_string()));
+                        }
+                        if chunks.peek().is_some() {
+                            flush(ui, &mut line);
+                        }
+                    }
+                }
+                other => line.push(other),
+            }
+        }
+        flush(ui, &mut line);
+    })
+    .response
 }
 
 /// Which link a kind of files is.
@@ -506,14 +567,24 @@ fn header(ui: &mut Ui, t: &Theme, d: &FrameData, here: Here, side: f32, go: &mut
                 }
                 if let Some(i) = &d.info {
                     let sub: Vec<&str> = [i.real_name.as_str(), i.location.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
-                    if !sub.is_empty() {
-                        ui.label(w::body_m(t, sub.join("  ·  "), t.text_dim));
+                    if !sub.is_empty() || i.country_code.is_some() {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = t.spacing.xs;
+                            if let Some(cc) = i.country_code.as_deref() {
+                                let url = format!("https://community.fastly.steamstatic.com/public/images/countryflags/{cc}.gif");
+                                let (fr, _) = ui.allocate_exact_size(vec2(16.0, 11.0), Sense::hover());
+                                w::paint_cover(ui, fr, &url, CornerRadius::ZERO);
+                            }
+                            if !sub.is_empty() {
+                                ui.label(w::body_m(t, sub.join("  ·  "), t.text_dim));
+                            }
+                        });
                     }
                 }
                 ui.add_space(t.spacing.md);
                 match d.info.as_ref().map(|i| i.summary.trim().to_string()) {
                     Some(s) if !s.is_empty() => {
-                        w::markup_label(ui, &s, t.typography.body_l.size, t.text);
+                        summary_with_emoticons(ui, t, &s, t.typography.body_l.size, t.text);
                     }
                     Some(_) => {
                         ui.label(w::body_m(t, t!("No profile summary yet."), t.text_faint));

@@ -108,6 +108,11 @@ pub struct Store {
     players: HashMap<AppId, Players>,
     /// Recent events & announcements per game (for game pages).
     events: HashMap<AppId, Shared<Vec<store::events::GameEvent>>>,
+    /// Extra blocks parsed from a game's store HTML (Early Access Q&A,
+    /// "More Like This" app IDs, social links).
+    extras: HashMap<AppId, Shared<store::AppPageExtras>>,
+    /// Cards fetched for each game's "More Like This" row.
+    more_like: HashMap<AppId, Shared<Vec<store::query::QueryItem>>>,
     /// Up and down votes of the last 30 days, per game.
     recent: HashMap<AppId, Shared<(u64, u64)>>,
     tags: Option<Shared<HashMap<u32, String>>>,
@@ -217,6 +222,8 @@ impl Store {
             browse: HashMap::new(),
             players: HashMap::new(),
             events: HashMap::new(),
+            extras: HashMap::new(),
+            more_like: HashMap::new(),
             recent: HashMap::new(),
             tags: None,
             tags_asked: None,
@@ -310,6 +317,31 @@ impl Store {
         }
         match &*self.browse[&id].lock().unwrap() {
             Load::Ready(b) => Some(b.clone()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn app_extras(&mut self, id: AppId) -> Option<store::AppPageExtras> {
+        if !self.extras.contains_key(&id) {
+            let api = self.api.clone();
+            let slot = self.fetch(async move { api.app_page_extras(id).await });
+            self.extras.insert(id, slot);
+        }
+        match &*self.extras[&id].lock().unwrap() {
+            Load::Ready(x) => Some(x.clone()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn more_like_items(&mut self, id: AppId, ids: &[AppId]) -> Option<Vec<store::query::QueryItem>> {
+        if !self.more_like.contains_key(&id) {
+            let api = self.api.clone();
+            let want: Vec<AppId> = ids.iter().copied().filter(|x| *x != id).take(8).collect();
+            let slot = self.fetch(async move { api.items(&want).await });
+            self.more_like.insert(id, slot);
+        }
+        match &*self.more_like[&id].lock().unwrap() {
+            Load::Ready(v) => Some(v.clone()),
             _ => None,
         }
     }
@@ -418,6 +450,8 @@ impl Store {
             self.sale = None;
             self.details.clear();
             self.events.clear();
+            self.extras.clear();
+            self.more_like.clear();
             self.browse.clear();
             // Browse results carry prices too: load them again in the new currency.
             self.query = None;

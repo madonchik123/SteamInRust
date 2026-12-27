@@ -3688,3 +3688,12 @@
 "View All" = "查看全部"
 "{n} friends want this game" = "{n} 位好友想要此游戏"
 "Friends who own it: {n}" = "拥有此游戏的好友：{n}"
+
+# --- Store page: Early Access, achievements, More Like This (#299, #300) ---
+"Includes {n} Steam Achievements" = "包含 {n} 项 Steam 成就"
+"View all {n}" = "查看全部（{n}）"
+"Early Access Game" = "抢先体验游戏"
+"What the developers have to say:" = "开发者的话："
+"More Like This" = "更多类似产品"
+"Full Controller Support" = "完全支持控制器"
+"Partial Controller Support" = "部分支持控制器"

@@ -3688,3 +3688,12 @@
 "Relevance" = "Alaka düzeyi"
 "This game is halfway through an update. Let the update finish before you play." = "Bu oyun bir güncellemenin ortasında. Oynamadan önce güncellemenin tamamlanmasını bekleyin."
 "The update was already changing the game's files. It has to finish before you can play." = "Güncelleme zaten oyunun dosyalarını değiştiriyordu. Oynamadan önce tamamlanması gerekiyor."
+
+# --- Store page: Early Access, achievements, More Like This (#299, #300) ---
+"Includes {n} Steam Achievements" = "{n} Steam Başarımı içerir"
+"View all {n}" = "Tümünü gör ({n})"
+"Early Access Game" = "Erken Erişim Oyunu"
+"What the developers have to say:" = "Geliştiricilerin söylemek istedikleri:"
+"More Like This" = "Bunun Gibi Daha Fazla"
+"Full Controller Support" = "Tam Kontrolcü Desteği"
+"Partial Controller Support" = "Kısmi Kontrolcü Desteği"
