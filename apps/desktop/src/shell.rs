@@ -78,11 +78,6 @@ pub fn show(app: &mut SteamApp, ui: &mut Ui, actions: &mut Vec<Action>) {
         if page == "downloads" {
             crate::offline_ui::downloads_notice(app, ui, &t);
         }
-        // Register the page context menu hit-area BEFORE drawing the page so
-        // buttons, links, search inputs and selectable text always win
-        // hit-testing and cursor icons without flicker (#312, #313).
-        let page_bg = matches!(page.as_str(), "store" | "community" | "hub" | "workshop")
-            .then(|| ui.interact(ui.max_rect(), ui.scope_id().with("page-ctx-menu"), Sense::click()));
         let env = Env {
             state: &app.state,
             local: &app.local,
@@ -91,41 +86,76 @@ pub fn show(app: &mut SteamApp, ui: &mut Ui, actions: &mut Vec<Action>) {
             client: &app.client,
             actions: &mut *actions,
         };
+        let page_rect = ui.max_rect();
         if !app.registry.show_page(&page, ui, env) {
             w::empty(ui, &t, icons::WARNING, "Page not found", &page);
         }
-        if let Some(bg) = page_bg {
-            let url = page_url(&page, app.current_arg.as_deref());
-            bg.context_menu(|ui| {
-                ui.set_min_width(210.0);
-                let back_on = !app.back.is_empty();
-                if ui.add_enabled_ui(back_on, |ui| w::menu_item(ui, &t, icons::ARROW_LEFT, t!("Back"))).inner.clicked() {
-                    app.go_back();
-                    ui.close();
+        // Right-click page context menu for Store and Community (#303) without
+        // placing ANY `ui.interact` rect over the page, so clicks, text
+        // selection, and cursor icons are never interfered with (#312, #313).
+        if matches!(page.as_str(), "store" | "community" | "hub" | "workshop") {
+            let menu_id = ui.scope_id().with("page-ctx-menu-pos");
+            let mut open_pos: Option<egui::Pos2> = ui.data(|d| d.get_temp(menu_id));
+            let (secondary, primary, esc, ptr_pos) = ui.input(|i| (i.pointer.secondary_clicked(), i.pointer.primary_clicked(), i.key_pressed(egui::Key::Escape), i.pointer.interact_pos()));
+            if secondary {
+                if let Some(pos) = ptr_pos.filter(|p| page_rect.contains(*p)) {
+                    let any_popup = egui::Popup::is_any_open(ui.ctx());
+                    if !any_popup {
+                        open_pos = Some(pos);
+                    }
                 }
-                let fwd_on = !app.forward.is_empty();
-                if ui.add_enabled_ui(fwd_on, |ui| w::menu_item(ui, &t, icons::ARROW_RIGHT, t!("Forward"))).inner.clicked() {
-                    app.go_forward();
-                    ui.close();
-                }
-                if let Some(url) = &url {
-                    ui.separator();
-                    if w::menu_item(ui, &t, icons::COPY, t!("Copy page URL")).clicked() {
-                        ui.ctx().copy_text(url.clone());
-                        let now = ui.ctx().input(|i| i.time);
-                        app.toasts.push(crate::app::Toast {
-                            title: t!("Copied page URL").into(),
-                            body: String::new(),
-                            until: now + 2.5,
-                            avatar: None,
-                            report_error: None,
+            }
+            if esc {
+                open_pos = None;
+            }
+            if let Some(pos) = open_pos {
+                let area = egui::Area::new(egui::Id::unique("page-ctx-menu-area"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(pos)
+                    .show(ui.ctx(), |ui| {
+                        w::menu_panel(ui, &t, |ui| {
+                            ui.set_min_width(210.0);
+                            let url = page_url(&page, app.current_arg.as_deref());
+                            let back_on = !app.back.is_empty();
+                            if ui.add_enabled_ui(back_on, |ui| w::menu_item(ui, &t, icons::ARROW_LEFT, t!("Back"))).inner.clicked() {
+                                app.go_back();
+                                open_pos = None;
+                            }
+                            let fwd_on = !app.forward.is_empty();
+                            if ui.add_enabled_ui(fwd_on, |ui| w::menu_item(ui, &t, icons::ARROW_RIGHT, t!("Forward"))).inner.clicked() {
+                                app.go_forward();
+                                open_pos = None;
+                            }
+                            if let Some(url) = &url {
+                                ui.separator();
+                                if w::menu_item(ui, &t, icons::COPY, t!("Copy page URL")).clicked() {
+                                    ui.ctx().copy_text(url.clone());
+                                    let now = ui.ctx().input(|i| i.time);
+                                    app.toasts.push(crate::app::Toast {
+                                        title: t!("Copied page URL").into(),
+                                        body: String::new(),
+                                        until: now + 2.5,
+                                        avatar: None,
+                                        report_error: None,
+                                    });
+                                    open_pos = None;
+                                }
+                                if w::menu_item(ui, &t, icons::EXTERNAL, t!("Open in browser")).clicked() {
+                                    crate::links::open_http(url);
+                                    open_pos = None;
+                                }
+                            }
                         });
-                        ui.close();
-                    }
-                    if w::menu_item(ui, &t, icons::EXTERNAL, t!("Open in browser")).clicked() {
-                        crate::links::open_http(url);
-                        ui.close();
-                    }
+                    });
+                if primary && !area.response.rect.contains(ptr_pos.unwrap_or(egui::Pos2::ZERO)) {
+                    open_pos = None;
+                }
+            }
+            ui.data_mut(|d| {
+                if let Some(p) = open_pos {
+                    d.insert_temp(menu_id, p);
+                } else {
+                    d.remove::<egui::Pos2>(menu_id);
                 }
             });
         }
