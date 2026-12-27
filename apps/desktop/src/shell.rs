@@ -89,6 +89,43 @@ pub fn show(app: &mut SteamApp, ui: &mut Ui, actions: &mut Vec<Action>) {
         if !app.registry.show_page(&page, ui, env) {
             w::empty(ui, &t, icons::WARNING, "Page not found", &page);
         }
+        // Right-click page context menu for Store and Community (#303).
+        if matches!(page.as_str(), "store" | "community" | "hub" | "workshop") {
+            let url = page_url(&page, app.current_arg.as_deref());
+            let bg = ui.interact(ui.max_rect(), ui.scope_id().with("page-ctx-menu"), Sense::click());
+            bg.context_menu(|ui| {
+                ui.set_min_width(210.0);
+                let back_on = !app.back.is_empty();
+                if ui.add_enabled_ui(back_on, |ui| w::menu_item(ui, &t, icons::ARROW_LEFT, t!("Back"))).inner.clicked() {
+                    app.go_back();
+                    ui.close();
+                }
+                let fwd_on = !app.forward.is_empty();
+                if ui.add_enabled_ui(fwd_on, |ui| w::menu_item(ui, &t, icons::ARROW_RIGHT, t!("Forward"))).inner.clicked() {
+                    app.go_forward();
+                    ui.close();
+                }
+                if let Some(url) = &url {
+                    ui.separator();
+                    if w::menu_item(ui, &t, icons::COPY, t!("Copy page URL")).clicked() {
+                        ui.ctx().copy_text(url.clone());
+                        let now = ui.ctx().input(|i| i.time);
+                        app.toasts.push(crate::app::Toast {
+                            title: t!("Copied page URL").into(),
+                            body: String::new(),
+                            until: now + 2.5,
+                            avatar: None,
+                            report_error: None,
+                        });
+                        ui.close();
+                    }
+                    if w::menu_item(ui, &t, icons::EXTERNAL, t!("Open in browser")).clicked() {
+                        crate::links::open_http(url);
+                        ui.close();
+                    }
+                }
+            });
+        }
     });
 }
 

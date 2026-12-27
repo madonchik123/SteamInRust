@@ -112,6 +112,8 @@ pub struct FriendsWindow {
     focus: bool,
     /// Previous frame's `open` state, to send `Visible` only on transitions.
     prev_open: bool,
+    /// Actions queued by the deferred Friends viewport for the main window.
+    pending: Vec<Action>,
     /// The "New group chat" dialog, while open.
     new_group: Option<NewGroup>,
 }
@@ -218,6 +220,7 @@ fn size_flag() -> Option<[f32; 2]> {
 const PANE_WIDTH: f32 = 560.0;
 
 pub fn show(app: &mut SteamApp, ctx: &egui::Context, actions: &mut Vec<Action>) {
+    actions.append(&mut app.friends_window.pending);
     pending(app);
     let open = app.friends_window.open;
     let t = app.prefs.theme.clone();
@@ -225,7 +228,8 @@ pub fn show(app: &mut SteamApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
     let exists = ctx.input(|i| i.raw.viewports.contains_key(&id));
     // Keep the viewport alive hidden (like tray.rs) so Tray > Friends works
     // while the main window is hidden without hitting eframe 0.37's
-    // hidden-root immediate-viewport panic (#288).
+    // hidden-root immediate-viewport panic (#288). Using a deferred viewport
+    // avoids repainting the hidden Friends window on every parent frame (#296).
     if !open && !exists && app.hidden {
         return;
     }
@@ -258,7 +262,29 @@ pub fn show(app: &mut SteamApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
     if open && std::mem::take(&mut app.friends_window.focus) && !crate::app::offscreen() {
         ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
     }
-    ctx.show_viewport_immediate(id, builder, |ui, _| {
+    // Without native windows fall back to skipping while closed.
+    if ctx.embed_viewports() {
+        return;
+    }
+    // Only register/run the deferred viewport when open or creating it for the
+    // first time hidden (when hidden, skip GL painting on every parent repaint).
+    if !open && exists {
+        return;
+    }
+    struct AppPtr(*mut SteamApp);
+    // SAFETY: only used on the UI thread (deferred viewport callbacks run on
+    // the UI thread outside `App::ui`, matching `overlay::keep_ticking`).
+    unsafe impl Send for AppPtr {}
+    unsafe impl Sync for AppPtr {}
+    impl AppPtr {
+        fn get(&self) -> *mut SteamApp {
+            self.0
+        }
+    }
+    let app_ptr = AppPtr(app);
+    ctx.show_viewport_deferred(id, builder, move |ui, _| {
+        let app = unsafe { &mut *app_ptr.get() };
+        let mut actions = Vec::new();
         if ui.input(|i| i.viewport().close_requested()) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
             app.friends_window.open = false;
@@ -269,6 +295,10 @@ pub fn show(app: &mut SteamApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
         if !app.friends_window.open {
             return;
         }
+        let t = app.prefs.theme.clone();
+        let list_w = t.layout.friends_width;
+        let pane_w = t.dense(PANE_WIDTH);
+        let has_pane = app.friends_window.convs.open.is_some();
         if crate::app::offscreen() {
             match ui.input(|i| i.viewport().outer_rect) {
                 Some(r) if r.right() < -1000.0 => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(true)),
@@ -293,7 +323,7 @@ pub fn show(app: &mut SteamApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
             Side::Left => egui::Panel::left("fw-list"),
             Side::Right => egui::Panel::right("fw-list"),
         };
-        panel.exact_size(list_w).resizable(false).frame(egui::Frame::new()).show(ui, |ui| list(app, ui, &t, actions));
+        panel.exact_size(list_w).resizable(false).frame(egui::Frame::new()).show(ui, |ui| list(app, ui, &t, &mut actions));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(t.bg)).show(ui, |ui| {
             // Nothing on the chat side may draw over the friends list.
             let clip = ui.max_rect().intersect(ui.clip_rect());
@@ -302,7 +332,7 @@ pub fn show(app: &mut SteamApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
                 // The window buttons sit over the tabs when the conversation
                 // side is the right one.
                 let reserve = if side == Side::Left && !crate::chrome::system_frame() { 3.0 * 46.0 } else { 0.0 };
-                pane(app, ui, actions, reserve);
+                pane(app, ui, &mut actions, reserve);
             } else {
                 // Widened by hand with nothing open.
                 crate::chrome::drag_area(ui, ui.max_rect(), true);
@@ -319,6 +349,10 @@ pub fn show(app: &mut SteamApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
         crate::chrome::border(&ctx, &t);
         crate::shell::friend_dialogs(app, &ctx);
         new_group_dialog(app, &ctx, &t);
+        if !actions.is_empty() {
+            app.friends_window.pending.extend(actions);
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+        }
     });
 }
 

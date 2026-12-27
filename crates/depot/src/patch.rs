@@ -397,23 +397,33 @@ pub fn undo(dir: &Path) -> Result<bool> {
         remove_journal(dir)?;
         return Ok(!Record::load(dir).is_patching());
     };
-    // The chunks noted as written are about to go: forget them first.
-    Record::default().save(dir)?;
     let mut journal = File::open(journal_path(dir))?;
     let mut buf = Vec::new();
+    // Pre-verify every target file and journal piece before clearing .sirresume
+    // so a missing file or corrupt journal never destroys resume state.
     for f in &files {
         let path = resolve_inside(dir, &f.name)?;
         if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && !is_symlink_or_reparse(&m)) {
             return Err(Error::Format(format!("{} is gone, so the update can't be taken back", f.name)));
         }
-        let mut to = OpenOptions::new().write(true).open(&path)?;
-        for (at, len, sha, pos) in &f.pieces {
+        for (_, len, sha, pos) in &f.pieces {
             buf.resize(*len as usize, 0);
             journal.seek(SeekFrom::Start(*pos))?;
             journal.read_exact(&mut buf)?;
             if !chunk::verify(&buf, sha) {
                 return Err(Error::Format(format!("the update journal is damaged ({})", f.name)));
             }
+        }
+    }
+    // The chunks noted as written are about to go: forget them first.
+    Record::default().save(dir)?;
+    for f in &files {
+        let path = resolve_inside(dir, &f.name)?;
+        let mut to = OpenOptions::new().write(true).open(&path)?;
+        for (at, len, _, pos) in &f.pieces {
+            buf.resize(*len as usize, 0);
+            journal.seek(SeekFrom::Start(*pos))?;
+            journal.read_exact(&mut buf)?;
             to.seek(SeekFrom::Start(*at))?;
             to.write_all(&buf)?;
         }

@@ -332,6 +332,8 @@ pub struct SteamApp {
     look_pending: Option<(String, f64)>,
     /// `--new-look-prompt`: show the "try the new look" question (previews).
     pub force_new_look_prompt: bool,
+    /// Middle-click autoscroll anchor position (and last pointer pos).
+    autoscroll: Option<(egui::Pos2, egui::Pos2)>,
     applied_zoom: f32,
     /// Sharp window icons for the display's scaling (Windows).
     window_icon: crate::window_icon::WindowIcon,
@@ -512,6 +514,7 @@ impl SteamApp {
             saved_look: None,
             look_pending: None,
             force_new_look_prompt: std::env::args().any(|a| a == "--new-look-prompt"),
+            autoscroll: None,
             applied_zoom: 0.0,
             window_icon: Default::default(),
             icons_refreshed: false,
@@ -1446,6 +1449,7 @@ impl eframe::App for SteamApp {
         let speed = self.prefs.scroll_speed.clamp(0.5, 3.0);
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique(OtherWindowsScrollSpeed::ID), speed));
         scale_wheel(raw_input, speed);
+        self.autoscroll_input(raw_input);
         self.bigpicture.feed_wheel(raw_input);
     }
 
@@ -1453,6 +1457,7 @@ impl eframe::App for SteamApp {
         self.save_look_now(&ui.ctx().clone(), frame);
         let ctx = ui.ctx().clone();
         repaint_report(&ctx, frame.info().cpu_usage);
+        self.draw_autoscroll(&ctx);
         // The running download (not a file check) on the taskbar / Dock.
         let shown = self.state.downloads.values().find(|d| !matches!(d.phase, model::DownloadPhase::Done | model::DownloadPhase::Failed) && !d.verifying()).map(|d| (d.fraction(), d.paused));
         self.taskbar.show(frame, shown);
@@ -1730,6 +1735,71 @@ pub const WHEEL_NOTCH: f32 = if cfg!(target_os = "macos") { 40.0 } else { 100.0 
 fn set_zoom(ctx: &egui::Context, zoom: f32) {
     ctx.set_zoom_factor(zoom);
     ctx.options_mut(|o| o.input_options.line_scroll_speed = WHEEL_NOTCH / zoom);
+}
+
+impl SteamApp {
+    /// Middle-click autoscroll across scrollable pages (#297).
+    fn autoscroll_input(&mut self, raw_input: &mut egui::RawInput) {
+        let mut cancel = false;
+        let mut toggled = false;
+        for ev in &raw_input.events {
+            match *ev {
+                egui::Event::PointerMoved(pos) => {
+                    if let Some((_, cur)) = &mut self.autoscroll {
+                        *cur = pos;
+                    }
+                }
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Middle, pressed: true, .. } => {
+                    if self.autoscroll.is_some() {
+                        cancel = true;
+                    } else {
+                        self.autoscroll = Some((pos, pos));
+                    }
+                    toggled = true;
+                }
+                egui::Event::PointerButton { pressed: true, .. } if !toggled && self.autoscroll.is_some() => {
+                    cancel = true;
+                }
+                egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } if self.autoscroll.is_some() => {
+                    cancel = true;
+                }
+                _ => {}
+            }
+        }
+        if cancel {
+            self.autoscroll = None;
+            return;
+        }
+        if let Some((anchor, cur)) = self.autoscroll {
+            let delta = cur - anchor;
+            let dead = 14.0;
+            let axis = |d: f32| {
+                if d.abs() <= dead { 0.0 } else { -(d - d.signum() * dead) * 0.22 }
+            };
+            let (dx, dy) = (axis(delta.x), axis(delta.y));
+            if dx != 0.0 || dy != 0.0 {
+                raw_input.events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(dx, dy),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Trackpad,
+                });
+            }
+        }
+    }
+
+    fn draw_autoscroll(&self, ctx: &egui::Context) {
+        let Some((anchor, _)) = self.autoscroll else { return };
+        let t = &self.prefs.theme;
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("autoscroll-indicator")));
+        painter.circle_filled(anchor, 15.0, t.raised);
+        painter.circle_stroke(anchor, 15.0, egui::Stroke::new(1.5, t.accent));
+        painter.circle_filled(anchor, 3.0, t.accent);
+        painter.text(anchor + egui::vec2(0.0, -9.0), egui::Align2::CENTER_CENTER, ui::icons::CARET_UP, ui::widgets::font(9.0), t.text_dim);
+        painter.text(anchor + egui::vec2(0.0, 9.0), egui::Align2::CENTER_CENTER, ui::icons::CARET_DOWN, ui::widgets::font(9.0), t.text_dim);
+        ctx.request_repaint();
+    }
 }
 
 fn scale_wheel(raw_input: &mut egui::RawInput, speed: f32) {

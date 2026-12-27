@@ -803,6 +803,16 @@ pub fn show(app: &mut SteamApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
         return;
     }
     let viewport = egui::ViewportId::from_hash_of("steam-rs-overlay");
+    // Auto-close if the user Alt+Tab'd away from the game so the topmost
+    // transparent overlay doesn't stay stuck over other apps (#304).
+    if active && app.overlay.focused && app.overlay.game.is_some() && !app.overlay.game_front {
+        let overlay_focused = ctx.input(|i| i.raw.viewports.get(&viewport).and_then(|v| v.focused)).unwrap_or(false);
+        if !overlay_focused {
+            app.overlay.close();
+            app.overlay.passthrough = None;
+            return;
+        }
+    }
     // Not true fullscreen: Windows turns a window that exactly covers the
     // screen into exclusive fullscreen, which drops transparency (the game
     // went black). One pixel short keeps it a normal see-through window.

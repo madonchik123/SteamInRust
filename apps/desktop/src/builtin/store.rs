@@ -106,6 +106,8 @@ pub struct Store {
     browse: HashMap<AppId, Shared<BrowseInfo>>,
     /// People playing each game right now, refreshed every minute.
     players: HashMap<AppId, Players>,
+    /// Recent events & announcements per game (for game pages).
+    events: HashMap<AppId, Shared<Vec<store::events::GameEvent>>>,
     /// Up and down votes of the last 30 days, per game.
     recent: HashMap<AppId, Shared<(u64, u64)>>,
     tags: Option<Shared<HashMap<u32, String>>>,
@@ -214,6 +216,7 @@ impl Store {
             details: HashMap::new(),
             browse: HashMap::new(),
             players: HashMap::new(),
+            events: HashMap::new(),
             recent: HashMap::new(),
             tags: None,
             tags_asked: None,
@@ -414,6 +417,7 @@ impl Store {
             self.front = None;
             self.sale = None;
             self.details.clear();
+            self.events.clear();
             self.browse.clear();
             // Browse results carry prices too: load them again in the new currency.
             self.query = None;
@@ -1041,8 +1045,8 @@ pub fn blocks(ui: &mut Ui, t: &Theme, blocks: &[Block], width: f32) {
         let mut job = LayoutJob::default();
         for (i, (text, bold)) in runs.iter().enumerate() {
             let sep = if i > 0 { " " } else { "" };
-            let font = if *bold { w::font_semibold(14.0) } else { w::font(14.0) };
-            job.append(&format!("{sep}{text}"), 0.0, TextFormat { font_id: font, color, line_height: Some(21.0), ..Default::default() });
+            let font = if *bold { w::font_semibold(15.5) } else { w::font(15.5) };
+            job.append(&format!("{sep}{text}"), 0.0, TextFormat { font_id: font, color, line_height: Some(24.0), ..Default::default() });
         }
         job.wrap.max_width = width;
         job
@@ -1050,18 +1054,18 @@ pub fn blocks(ui: &mut Ui, t: &Theme, blocks: &[Block], width: f32) {
     for b in blocks {
         match b {
             Block::Heading(s) => {
-                ui.add_space(12.0);
-                ui.label(w::text_bold(s.to_uppercase(), 13.5, t.text));
-                ui.add_space(2.0);
+                ui.add_space(14.0);
+                ui.label(w::text_bold(s.to_uppercase(), 15.0, t.text));
+                ui.add_space(4.0);
             }
             Block::Paragraph(runs) => {
-                ui.add(egui::Label::new(job(runs, t.text_dim)).wrap());
-                ui.add_space(4.0);
+                ui.add(egui::Label::new(job(runs, t.text)).wrap());
+                ui.add_space(6.0);
             }
             Block::Bullet(runs) => {
                 ui.horizontal_top(|ui| {
-                    ui.label(w::text("•", 14.0, t.text_faint));
-                    ui.add(egui::Label::new(job(runs, t.text_dim)).wrap());
+                    ui.label(w::text("•", 15.5, t.text_dim));
+                    ui.add(egui::Label::new(job(runs, t.text)).wrap());
                 });
             }
             Block::Image(url) => {

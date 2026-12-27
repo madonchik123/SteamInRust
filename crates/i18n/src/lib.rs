@@ -25,10 +25,11 @@ pub enum Lang {
     Portuguese,
     German,
     French,
+    Turkish,
 }
 
 impl Lang {
-    pub const ALL: [Lang; 7] = [Lang::English, Lang::Russian, Lang::Chinese, Lang::Spanish, Lang::Portuguese, Lang::German, Lang::French];
+    pub const ALL: [Lang; 8] = [Lang::English, Lang::Russian, Lang::Chinese, Lang::Spanish, Lang::Portuguese, Lang::German, Lang::French, Lang::Turkish];
 
     pub fn code(self) -> &'static str {
         match self {
@@ -39,6 +40,7 @@ impl Lang {
             Lang::Portuguese => "pt",
             Lang::German => "de",
             Lang::French => "fr",
+            Lang::Turkish => "tr",
         }
     }
     /// The language's own name.
@@ -51,6 +53,7 @@ impl Lang {
             Lang::Portuguese => "Português (Brasil)",
             Lang::German => "Deutsch",
             Lang::French => "Français",
+            Lang::Turkish => "Türkçe",
         }
     }
     /// Name Steam's store API expects (`l=` parameter).
@@ -63,6 +66,7 @@ impl Lang {
             Lang::Portuguese => "brazilian",
             Lang::German => "german",
             Lang::French => "french",
+            Lang::Turkish => "turkish",
         }
     }
     pub fn from_code(code: &str) -> Option<Lang> {
@@ -92,6 +96,7 @@ fn table(lang: Lang) -> Option<&'static HashMap<String, &'static str>> {
     static PT: Table = OnceLock::new();
     static DE: Table = OnceLock::new();
     static FR: Table = OnceLock::new();
+    static TR: Table = OnceLock::new();
     Some(match lang {
         Lang::English => return None,
         Lang::Russian => RU.get_or_init(|| load(include_str!("../locales/ru.toml"))),
@@ -100,6 +105,7 @@ fn table(lang: Lang) -> Option<&'static HashMap<String, &'static str>> {
         Lang::Portuguese => PT.get_or_init(|| load(include_str!("../locales/pt.toml"))),
         Lang::German => DE.get_or_init(|| load(include_str!("../locales/de.toml"))),
         Lang::French => FR.get_or_init(|| load(include_str!("../locales/fr.toml"))),
+        Lang::Turkish => TR.get_or_init(|| load(include_str!("../locales/tr.toml"))),
     })
 }
 

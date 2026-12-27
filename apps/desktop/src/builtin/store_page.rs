@@ -75,6 +75,8 @@ impl Store {
                 ui.vertical(|ui| {
                     ui.set_width(left_w);
                     self.buy_blocks(ui, t, ctx, id, &d);
+                    self.dlc_section(ui, t, ctx, id, &d);
+                    self.events_section(ui, t, ctx, id);
                     if !d.is_free {
                         self.price_history(ui, t, id);
                     }
@@ -84,7 +86,7 @@ impl Store {
                     }
                     block(t).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(w::heading_s(t, t!("About {name}", name = d.name), t.text_dim));
+                        ui.label(w::heading_s(t, t!("About {name}", name = d.name), t.text));
                         ui.add_space(t.dense(18.0));
                         blocks(ui, t, &d.about, ui.available_width());
                     });
@@ -414,6 +416,132 @@ impl Store {
         });
     }
 
+    /// "Content For This Game": DLC listed in `Details.dlc` (#301).
+    fn dlc_section(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, _id: AppId, d: &Details) {
+        if d.dlc.is_empty() {
+            return;
+        }
+        let ids: Vec<AppId> = d.dlc.iter().copied().take(10).collect();
+        let mut items = Vec::new();
+        for dlc_id in &ids {
+            if !self.details.contains_key(dlc_id) {
+                self.details(*dlc_id);
+            }
+            if let Some(slot) = self.details.get(dlc_id) {
+                if let Load::Ready(info) = &*slot.lock().unwrap() {
+                    items.push((*dlc_id, info.name.clone(), info.header.clone(), info.is_free, info.price_text.clone(), info.package_id));
+                }
+            }
+        }
+        if items.is_empty() {
+            return;
+        }
+        let mut open_app = None;
+        let mut add_cart = None;
+        block(t).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = t.dense(8.0);
+            ui.horizontal(|ui| {
+                ui.label(w::heading_s(t, t!("Content For This Game"), t.text));
+                if d.dlc.len() > ids.len() {
+                    ui.label(w::body_s(t, format!("({})", d.dlc.len()), t.text_dim));
+                }
+            });
+            for (dlc_id, name, header, is_free, price_text, pkg) in &items {
+                let row_h = t.dense(46.0);
+                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+                let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+                ui.painter().rect_filled(rect, CornerRadius::ZERO, w::mix(row_fill(t), t.surface_hover, hover * 0.5));
+                let img_w = (row_h * 460.0 / 215.0).round();
+                let img = Rect::from_min_size(rect.min, vec2(img_w, row_h));
+                w::image_or_skeleton(ui, t, img, header, CornerRadius::ZERO);
+                let right_w = t.dense(140.0);
+                let name_x = img.right() + t.dense(12.0);
+                let name_w = (rect.right() - name_x - right_w).max(60.0);
+                let mut job = egui::text::LayoutJob::simple(name.clone(), t.typography.body_m.font(), t.text, name_w);
+                job.wrap.max_rows = 1;
+                job.wrap.overflow_character = Some('…');
+                let g = ui.painter().layout_job(job);
+                ui.painter().galley(pos2(name_x, rect.center().y - g.size().y / 2.0), g, t.text);
+                let price_label = if *is_free { t!("Free").to_string() } else { price_text.clone().unwrap_or_default() };
+                if !price_label.is_empty() {
+                    ui.painter().text(pos2(rect.right() - t.dense(46.0), rect.center().y), Align2::RIGHT_CENTER, &price_label, t.typography.body_s.font(), t.accent);
+                }
+                if !*is_free && ctx.state.steam_id != 0 {
+                    if let Some(p) = *pkg {
+                        let btn = Rect::from_center_size(pos2(rect.right() - t.dense(22.0), rect.center().y), vec2(t.dense(28.0), t.dense(28.0)));
+                        let bresp = ui.interact(btn, ui.scope_id().with(("dlc-cart", *dlc_id)), Sense::click());
+                        w::icon_centered(ui.painter(), btn.center(), icons::CART, 14.0, if bresp.hovered() { t.text } else { t.accent });
+                        if bresp.on_hover_text(t!("Add to cart")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            add_cart = Some(p);
+                        }
+                    }
+                }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    open_app = Some(*dlc_id);
+                }
+            }
+        });
+        if let Some(pkg) = add_cart {
+            ctx.send(Command::CartAdd { package_id: pkg, gift: false, gift_to: None });
+        }
+        if let Some(dlc_id) = open_app {
+            self.open(View::App(dlc_id));
+        }
+    }
+
+    /// "Recent Events & Announcements" on the store game page (#302).
+    fn events_section(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: AppId) {
+        if !self.events.contains_key(&id) {
+            let api = self.api.clone();
+            let slot = self.fetch(async move { api.events(id, 4).await });
+            self.events.insert(id, slot);
+        }
+        let latest = match &*self.events[&id].lock().unwrap() {
+            Load::Ready(list) => list.first().cloned(),
+            _ => None,
+        };
+        let Some(e) = latest else { return };
+        let cover = e.capsule.as_deref().or(e.header.as_deref());
+        block(t).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = t.dense(10.0);
+            ui.horizontal(|ui| {
+                ui.label(w::heading_s(t, t!("Recent Events & Announcements"), t.text));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if super::link(ui, t, t!("View All"), t.typography.body_s.size, t.accent).clicked() {
+                        ctx.navigate("library", Some(format!("news:{id}")));
+                    }
+                });
+            });
+            let inner_w = ui.available_width();
+            let (rect, resp) = ui.allocate_exact_size(vec2(inner_w, t.dense(106.0)), Sense::click());
+            let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+            ui.painter().rect_filled(rect, t.corner_small(), w::mix(t.raised, t.surface_hover, hover * 0.5));
+            let text_x = if let Some(url) = cover {
+                let iw = t.dense(226.0).min(inner_w * 0.42);
+                let img = Rect::from_min_size(rect.min, vec2(iw, rect.height()));
+                if !w::paint_cover(ui, img, url, t.corner_small()) {
+                    w::skeleton(ui, t, img, t.corner_small());
+                }
+                img.right() + t.dense(14.0)
+            } else {
+                rect.left() + t.dense(14.0)
+            };
+            let tw = (rect.right() - text_x - t.dense(14.0)).max(80.0);
+            let meta = format!("{}  ·  {}", i18n::tr_dyn(e.kind.label()).to_uppercase(), ui::date(e.time));
+            ui.painter().text(pos2(text_x, rect.top() + t.dense(14.0)), Align2::LEFT_TOP, meta, t.typography.caption.font(), t.accent);
+            let mut tj = egui::text::LayoutJob::simple(e.title.clone(), t.typography.body_l.font(), t.text, tw);
+            tj.wrap.max_rows = 2;
+            tj.wrap.overflow_character = Some('…');
+            let tg = ui.painter().layout_job(tj);
+            ui.painter().galley(pos2(text_x, rect.top() + t.dense(34.0)), tg, t.text);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                ctx.navigate("library", Some(format!("news:{id}")));
+            }
+        });
+    }
+
     /// Where else to go for the game (Figma "Links").
     fn links(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: AppId, d: &Details) {
         block(t).show(ui, |ui| {
@@ -442,6 +570,15 @@ impl Store {
                 .clicked()
                 {
                     crate::links::open_http(site);
+                }
+            }
+            if d.categories.iter().any(|c| c.to_lowercase().contains("achiev")) {
+                if fill_row(ui, t, |ui| {
+                    ui.label(w::body_s(t, format!("{}  {}", icons::TROPHY, t!("Achievements")), t.text));
+                })
+                .clicked()
+                {
+                    go = Some(("hub", format!("{id}/achievements")));
                 }
             }
             if fill_row(ui, t, |ui| {
@@ -619,6 +756,16 @@ impl Store {
         }
         if !playing.is_empty() {
             rows.push((icons::USERS, t.in_game, t!("Friends playing right now: {n}", n = playing.len())));
+        }
+        if let Some(fp) = ctx.state.friends_play.get(&id) {
+            let wish_n = fp.wishlist.len();
+            if wish_n > 0 {
+                rows.push((icons::HEART, t.accent, t!("{n} friends want this game", n = wish_n)));
+            }
+            let own_n = fp.own.len();
+            if own_n > 0 {
+                rows.push((icons::BOOKS, t.text_dim, t!("Friends who own it: {n}", n = own_n)));
+            }
         }
         if d.coming_soon {
             rows.push((icons::CALENDAR, t.accent, t!("Not released yet").to_string()));

@@ -163,6 +163,13 @@ pub fn parse(html: &str) -> Vec<Block> {
                         blocks.push(Block::Image(src));
                     }
                 }
+                "video" if !closing => {
+                    push_text(&mut runs, &mut buf, bold > 0);
+                    flush(&mut blocks, &mut runs, in_li);
+                    if let Some(poster) = attr(tag, "poster").map(|s| decode(&s)).and_then(|s| valid_http_url(&s)) {
+                        blocks.push(Block::Image(poster));
+                    }
+                }
                 _ => {}
             }
         } else {
@@ -194,5 +201,11 @@ mod tests {
             r#"<img src="file://attacker/share/pwn.png" /><img src="file:///etc/passwd" /><img src="javascript:alert(1)" /><img src="//attacker/p.png" /><img src="https://" /><img src="http:\\attacker\share\a.png" /><img src="http://ok.example/a.png" />"#,
         );
         assert_eq!(b, vec![Block::Image("http://ok.example/a.png".into())]);
+    }
+
+    #[test]
+    fn parses_video_poster_as_image() {
+        let b = parse(r#"<p>Intro</p><video autoplay muted loop poster="https://shared.akamai.steamstatic.com/clip.jpg"><source src="https://shared.akamai.steamstatic.com/clip.mp4" type="video/mp4"></video><video poster="javascript:alert(1)"></video>"#);
+        assert_eq!(b, vec![Block::Paragraph(vec![("Intro".into(), false)]), Block::Image("https://shared.akamai.steamstatic.com/clip.jpg".into())]);
     }
 }

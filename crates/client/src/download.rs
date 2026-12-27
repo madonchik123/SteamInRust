@@ -289,11 +289,19 @@ fn set_updating(req: &InstallRequest, on: bool) -> std::io::Result<()> {
     std::fs::rename(&tmp, &path)
 }
 
+/// Find the Steam library root containing `dir` (the parent of `steamapps`),
+/// handling nested `installdir` folders like `steamapps/common/Vendor/Game`.
+fn library_root(dir: &Path) -> &Path {
+    dir.ancestors()
+        .find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("steamapps")))
+        .and_then(|p| p.parent())
+        .unwrap_or_else(|| dir.ancestors().nth(3).unwrap_or(dir))
+}
+
 /// Whether the game in `dir` can't run because an update to its files hasn't
 /// finished.
 pub(crate) fn half_updated(app_id: AppId, dir: &Path) -> bool {
-    let library = dir.ancestors().nth(3).unwrap_or(dir);
-    is_updating(library, app_id) && depot::patch::begun(dir)
+    is_updating(library_root(dir), app_id) && depot::patch::begun(dir)
 }
 
 /// Held while an update is being taken back: the next one waits for that.
