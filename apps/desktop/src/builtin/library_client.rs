@@ -3,7 +3,7 @@
 //! "What's New", your shelves and every game on the page. Sizes are the
 //! client's own pixels ([`Theme::px`]).
 
-use super::views::{last_played, minutes_played, month_label, month_of, ready};
+use super::views::{month_label, month_of, ready};
 use super::{Entry, Filter, Library, Setup, Sort, Tab, kind_label, setup_state, shortcuts, toggle_set};
 use crate::client_look::{boxed, dropdown, font, item, line, line_of_text, menu, plain_icon, spaced, text_link};
 use egui::{Align2, CornerRadius, CursorIcon, Rect, Response, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
@@ -32,10 +32,6 @@ type Shelf<'a> = (String, String, Vec<Entry<'a>>);
 enum Row<'a> {
     Head { key: String, title: String, count: usize, open: bool },
     Game(Entry<'a>),
-}
-
-fn copy<'a>(e: &Entry<'a>) -> Entry<'a> {
-    Entry { app_id: e.app_id, name: e.name, installed: e.installed, owned: e.owned }
 }
 
 pub(super) fn side_width(t: &Theme) -> f32 {
@@ -176,7 +172,7 @@ impl Library {
     /// The list's rows: by the month last played, or by collection.
     fn list_rows<'a>(&self, state: &'a client::State, local: &'a local::LocalState) -> Vec<Row<'a>> {
         let mut all = self.filtered_in(state, local, self.filter);
-        all.sort_by_key(|e| e.name.to_lowercase());
+        all.sort_by_cached_key(|e| e.name.to_lowercase());
         if self.side_reversed {
             all.reverse();
         }
@@ -191,11 +187,10 @@ impl Library {
             }
         };
         if self.recent {
-            let played = |e: &Entry| last_played(state, e).or_else(|| self.shortcut_played(e.app_id));
-            all.sort_by_key(|e| std::cmp::Reverse(played(e)));
+            all.sort_by_cached_key(|e| std::cmp::Reverse(self.last_played(e)));
             let mut months: Vec<(Option<(i64, u32)>, Vec<Entry>)> = Vec::new();
             for e in all {
-                let m = played(&e).map(month_of);
+                let m = self.last_played(&e).map(month_of);
                 match months.last_mut() {
                     Some((last, games)) if *last == m => games.push(e),
                     _ => months.push((m, vec![e])),
@@ -207,18 +202,17 @@ impl Library {
             }
             return rows;
         }
-        let groups = self.groups(state, local);
+        let groups = self.groups_from_sorted(&all);
         if groups.is_empty() {
             group("side:all".into(), t!("All").to_string(), all);
             return rows;
         }
-        for (key, title, mut games, _) in groups {
-            if self.side_reversed {
-                games.reverse();
-            }
-            all.retain(|e| !games.iter().any(|g| g.app_id == e.app_id));
+        let mut grouped = std::collections::HashSet::new();
+        for (key, title, games, _) in groups {
+            grouped.extend(games.iter().map(|e| e.app_id));
             group(format!("side:{key}"), title, games);
         }
+        all.retain(|e| !grouped.contains(&e.app_id));
         group("side:rest".into(), t!("Uncategorized").to_string(), all);
         rows
     }
@@ -282,9 +276,9 @@ impl Library {
             self.client_news(ui, t, ctx, &ids);
             self.add_shelf(ui, t, ctx);
             for key in self.shelves.clone() {
-                self.client_shelf(ui, t, ctx, &key);
+                self.client_shelf(ui, t, ctx, &ids, &key);
             }
-            self.client_all_games(ui, t, ctx);
+            self.client_all_games(ui, t, ctx, &ids);
             ui.add_space(t.px(40.0));
         });
     }
@@ -394,8 +388,8 @@ impl Library {
     /// The shelves there can be: recent games and every collection.
     fn shelf<'a>(&self, state: &'a client::State, local: &'a local::LocalState, recent: &[AppId], key: &str) -> Option<Shelf<'a>> {
         if key == "recent" {
-            let all = self.filtered_in(state, local, self.filter);
-            let games = recent.iter().filter_map(|id| all.iter().find(|e| e.app_id == *id)).map(copy).collect();
+            let all = self.matching(state, local, self.filter);
+            let games = super::recent_entries(all, recent);
             return Some((key.into(), t!("Recent games").to_string(), games));
         }
         self.groups(state, local).into_iter().find(|g| g.0 == key).map(|(key, title, games, _)| (key, title, games))
@@ -451,9 +445,8 @@ impl Library {
     }
 
     /// One of your shelves: a single row of covers the arrows page through.
-    fn client_shelf(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, key: &str) {
-        let recent = self.recent_ids(ctx);
-        let Some((_, title, games)) = self.shelf(ctx.state, ctx.local, &recent, key) else { return };
+    fn client_shelf(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, recent: &[AppId], key: &str) {
+        let Some((_, title, games)) = self.shelf(ctx.state, ctx.local, recent, key) else { return };
         let (r, row) = Self::shelf_title(ui, t, &format!("shelf-{key}"), &title, games.len());
         let mut change = None;
         menu(t, &r, |ui| {
@@ -504,14 +497,13 @@ impl Library {
     }
 
     /// "All Games (1062)", what they're sorted by, and their covers.
-    fn client_all_games(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
-        let recent = self.recent_ids(ctx);
+    fn client_all_games(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, recent: &[AppId]) {
         let (state, local) = (ctx.state, ctx.local);
-        let (title, mut games) = match self.grid_shelf.as_deref().and_then(|k| self.shelf(state, local, &recent, k)) {
+        let (title, mut games) = match self.grid_shelf.as_deref().and_then(|k| self.shelf(state, local, recent, k)) {
             Some((_, title, games)) => (title, games),
             None => (t!("All Games").to_string(), self.filtered_in(state, local, self.filter)),
         };
-        self.client_sort(state, &mut games);
+        self.client_sort(&mut games);
         let (r, row) = Self::shelf_title(ui, t, "all-games", &title, games.len());
         egui::Popup::menu(&r).width(t.px(230.0)).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -573,14 +565,13 @@ impl Library {
         }
     }
 
-    fn client_sort(&self, state: &client::State, games: &mut [Entry]) {
+    fn client_sort(&self, games: &mut [Entry]) {
         games.sort_by_cached_key(|e| e.name.to_lowercase());
-        let played = |e: &Entry| last_played(state, e).or_else(|| self.shortcut_played(e.app_id));
         match self.sort {
             Sort::Name => {}
             Sort::Added => games.sort_by_key(|e| std::cmp::Reverse(e.owned.map(|o| o.added))),
-            Sort::Recent => games.sort_by_key(|e| std::cmp::Reverse(played(e))),
-            Sort::Playtime => games.sort_by_key(|e| std::cmp::Reverse(minutes_played(state, e))),
+            Sort::Recent => games.sort_by_cached_key(|e| std::cmp::Reverse(self.last_played(e))),
+            Sort::Playtime => games.sort_by_cached_key(|e| std::cmp::Reverse(self.minutes_played(e))),
             Sort::Size => games.sort_by_key(|e| std::cmp::Reverse(e.installed.map(|g| g.size_on_disk))),
         }
     }
@@ -601,8 +592,8 @@ impl Library {
             let at = place(i);
             let value = match sort {
                 Some(Sort::Added) => e.owned.map(|o| o.added).filter(|d| *d > 0).map(ui::date),
-                Some(Sort::Recent) => last_played(ctx.state, e).or_else(|| self.shortcut_played(e.app_id)).map(ui::date),
-                Some(Sort::Playtime) => minutes_played(ctx.state, e).filter(|m| *m > 0).map(ui::playtime),
+                Some(Sort::Recent) => self.last_played(e).map(ui::date),
+                Some(Sort::Playtime) => self.minutes_played(e).filter(|m| *m > 0).map(ui::playtime),
                 Some(Sort::Size) => e.installed.map(|g| ui::bytes(g.size_on_disk)),
                 _ => None,
             };
@@ -625,7 +616,7 @@ impl Library {
         if hover > 0.0 {
             ui.painter().rect_filled(rect, radius, t.overlay_light(0).gamma_multiply(hover));
         }
-        let played = last_played(ctx.state, e).or_else(|| self.shortcut_played(id));
+        let played = self.last_played(e);
         if e.owned.is_some_and(|o| o.added > 0 && super::now().saturating_sub(o.added) < NEW_FOR) && played.is_none() {
             let g = ui.painter().layout_no_wrap(t!("New to library").to_uppercase(), w::font_bold(t.px(10.5)), t.on_accent);
             let tag = Rect::from_min_size(pos2(rect.center().x - g.size().x / 2.0 - t.px(12.0), rect.top() - t.px(3.0)), vec2(g.size().x + t.px(24.0), t.px(24.0)));
@@ -640,7 +631,7 @@ impl Library {
         }
         let running = ctx.state.playing == Some(id);
         self.game_menu(t, &r, id, e.installed.is_some(), running);
-        let r = r.on_hover_cursor(CursorIcon::PointingHand).on_hover_ui(|ui| cover_tip(ui, t, ctx, e, played));
+        let r = r.on_hover_cursor(CursorIcon::PointingHand).on_hover_ui(|ui| cover_tip(ui, t, e, played, self.minutes_played(e)));
         if r.clicked() {
             self.selected = Some(id);
         }
@@ -654,7 +645,7 @@ impl Library {
 
 /// What shows beside a cover under the pointer: the game's name, its
 /// picture and how long you've played it.
-fn cover_tip(ui: &mut Ui, t: &Theme, ctx: &Ctx, e: &Entry, played: Option<u64>) {
+fn cover_tip(ui: &mut Ui, t: &Theme, e: &Entry, played: Option<u64>, minutes: Option<u64>) {
     let width = t.px(270.0);
     ui.set_width(width);
     ui.spacing_mut().item_spacing.y = t.px(6.0);
@@ -662,12 +653,72 @@ fn cover_tip(ui: &mut Ui, t: &Theme, ctx: &Ctx, e: &Entry, played: Option<u64>) 
     let (img, _) = ui.allocate_exact_size(vec2(width, (width * 215.0 / 460.0).round()), Sense::hover());
     w::image_or_title(ui, t, img, &shortcuts::header(e.app_id), e.name, CornerRadius::ZERO);
     ui.label(w::text_semibold(t!("Time played").to_uppercase(), t.px(11.0), t.text_dim));
-    let total = minutes_played(ctx.state, e).filter(|m| *m > 0).map(ui::playtime).unwrap_or_else(|| t!("Not played yet").to_string());
+    let total = minutes.filter(|m| *m > 0).map(ui::playtime).unwrap_or_else(|| t!("Not played yet").to_string());
     let mut lines = vec![(t!("Total"), total)];
     if let Some(at) = played {
         lines.push((t!("Last played"), ui::date(at)));
     }
     for (label, value) in lines {
         ui.label(w::text(format!("{label}: {value}"), t.px(13.0), t.text));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::Collection;
+
+    fn state() -> client::State {
+        let apps = [(1, "Beta"), (2, "alpha"), (3, "Delta"), (4, "Echo")].into_iter().map(|(app_id, name)| {
+            (app_id, model::OwnedApp { app_id, name: name.into(), kind: "game".into(), ..Default::default() })
+        });
+        client::State { apps: Some(apps.collect()), ..Default::default() }
+    }
+
+    #[test]
+    fn overlapping_collections_keep_their_order_and_stay_out_of_uncategorized() {
+        let (state, local) = (state(), local::LocalState::default());
+        let mut lib = Library::default();
+        lib.favorites = [1, 2].into();
+        lib.collections.push(Collection { name: "Test".into(), games: [1, 3].into(), ..Default::default() });
+        let ids = |lib: &Library| {
+            lib.list_rows(&state, &local)
+                .into_iter()
+                .filter_map(|row| match row {
+                    Row::Game(e) => Some(e.app_id),
+                    Row::Head { .. } => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&lib), [2, 1, 1, 3, 4]);
+        lib.side_reversed = true;
+        assert_eq!(ids(&lib), [1, 2, 3, 1, 4]);
+        lib.collapsed.insert("side:favorite".into());
+        assert_eq!(ids(&lib), [3, 1, 4]);
+    }
+
+    #[test]
+    fn recent_shelf_skips_hidden_and_missing_games_and_keeps_history_order() {
+        let (state, local) = (state(), local::LocalState::default());
+        let mut lib = Library::default();
+        lib.hidden.insert(2);
+        let (_, _, games) = lib.shelf(&state, &local, &[3, 2, 99, 1], "recent").unwrap();
+        assert_eq!(games.iter().map(|e| e.app_id).collect::<Vec<_>>(), [3, 1]);
+    }
+
+    #[test]
+    fn client_sorts_by_account_history_with_alphabetical_ties() {
+        let (mut state, local) = (state(), local::LocalState::default());
+        let mut lib = Library::default();
+        let game = |app_id, minutes, last| model::PlayerGame { app_id, playtime_minutes: minutes, last_played: Some(last), ..Default::default() };
+        state.player_games.insert(state.steam_id, Ok(vec![game(1, 20, 30), game(2, 20, 10), game(3, 5, 30)]));
+        lib.refresh_play_history(&state);
+        let mut games = lib.filtered_in(&state, &local, Filter::All);
+        lib.sort = Sort::Playtime;
+        lib.client_sort(&mut games);
+        assert_eq!(games.iter().map(|e| e.app_id).collect::<Vec<_>>(), [2, 1, 3, 4]);
+        lib.sort = Sort::Recent;
+        lib.client_sort(&mut games);
+        assert_eq!(games.iter().map(|e| e.app_id).collect::<Vec<_>>(), [1, 3, 2, 4]);
     }
 }

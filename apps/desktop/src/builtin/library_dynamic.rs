@@ -9,7 +9,7 @@ use egui::{Align, Layout, Ui, vec2};
 use extensions::Ctx;
 use i18n::t;
 use model::AppId;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use ui::widgets::EditMenu;
 use ui::{Theme, icons, widgets as w};
 
@@ -238,7 +238,8 @@ impl Library {
             app_id: e.app_id,
             name: e.name,
             installed: e.installed.is_some(),
-            played: e.installed.and_then(|g| g.last_played).is_some_and(|t| t > 0) || self.played_ids.contains(&e.app_id),
+            played: e.installed.and_then(|g| g.last_played).is_some_and(|t| t > 0)
+                || self.play_history.get(&e.app_id).is_some_and(|g| g.last_played.is_some_and(|t| t > 0) || g.minutes > 0),
             runs_here: o.is_none_or(client::compat::playable_here),
             categories: o.map(|o| o.categories.as_slice()).unwrap_or_default(),
             tags: o.map(|o| o.tags.as_slice()).unwrap_or_default(),
@@ -252,15 +253,11 @@ impl Library {
         }
     }
 
-    /// Bring the play history and the games of friends named in filters up
-    /// to date, asking Steam for any friend not loaded yet. An empty list is
-    /// what a private profile gives, so it counts as "can't tell".
+    /// Refresh the games of friends named in filters, asking Steam for any
+    /// friend not loaded yet. A private profile returns an empty list,
+    /// so that counts as "can't tell".
     pub(super) fn refresh_dynamic_data(&mut self, ctx: &mut Ctx) {
         let state = ctx.state;
-        self.played_ids = match state.player_games.get(&state.steam_id) {
-            Some(Ok(list)) => list.iter().filter(|g| g.last_played.is_some_and(|t| t > 0) || g.playtime_minutes > 0).map(|g| g.app_id).collect(),
-            _ => HashSet::new(),
-        };
         let wanted: BTreeSet<u32> = self
             .dynamic
             .iter()

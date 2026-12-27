@@ -216,10 +216,10 @@ impl Library {
                 }
                 if self.recent {
                     // Grouped by the month last played, newest first (Figma `727:40268`).
-                    items.sort_by_key(|e| std::cmp::Reverse(last_played(state, e).or_else(|| self.shortcut_played(e.app_id))));
+                    items.sort_by_cached_key(|e| std::cmp::Reverse(self.last_played(e)));
                     let mut month = None;
                     for e in &items {
-                        let m = last_played(state, e).or_else(|| self.shortcut_played(e.app_id)).map(month_of);
+                        let m = self.last_played(e).map(month_of);
                         if m != month || (month.is_none() && e.app_id == items[0].app_id) {
                             month = m;
                             ui.add_space(t.spacing.xs);
@@ -228,8 +228,10 @@ impl Library {
                         self.side_row(ui, t, ctx, e, width);
                     }
                 } else {
-                    items.sort_by_key(|e| e.name.to_lowercase());
-                    self.installed_first(&mut items);
+                    if self.sort != Sort::Name {
+                        items.sort_by_cached_key(|e| e.name.to_lowercase());
+                        self.installed_first(&mut items);
+                    }
                     for e in &items {
                         self.side_row(ui, t, ctx, e, width);
                     }
@@ -395,12 +397,17 @@ impl Library {
     /// Favorites, your collections and Steam's dynamic ones, each with its
     /// games (after the search and filters).
     pub(super) fn groups<'a>(&self, state: &'a client::State, local: &'a local::LocalState) -> Vec<Group<'a>> {
-        let all = self.filtered_in(state, local, self.filter);
-        let pick = |f: &dyn Fn(&Entry) -> bool| -> Vec<Entry<'a>> {
-            let mut v: Vec<Entry<'a>> = all.iter().filter(|e| f(e)).map(|e| Entry { app_id: e.app_id, name: e.name, installed: e.installed, owned: e.owned }).collect();
-            v.sort_by_key(|e| e.name.to_lowercase());
-            v
-        };
+        if self.favorites.is_empty() && self.collections.is_empty() && self.dynamic.is_empty() {
+            return Vec::new();
+        }
+        let mut all = self.filtered_in(state, local, self.filter);
+        all.sort_by_cached_key(|e| e.name.to_lowercase());
+        self.groups_from_sorted(&all)
+    }
+
+    /// Filtering the same alphabetical list keeps each collection in name order.
+    pub(super) fn groups_from_sorted<'a>(&self, all: &[Entry<'a>]) -> Vec<Group<'a>> {
+        let pick = |f: &dyn Fn(&Entry) -> bool| all.iter().filter(|e| f(e)).copied().collect();
         let mut groups: Vec<Group<'a>> = Vec::new();
         if !self.favorites.is_empty() {
             groups.push(("favorite".into(), t!("Favorites").to_string(), pick(&|e| self.favorites.contains(&e.app_id)), None));
@@ -539,8 +546,8 @@ impl Library {
             MainAction::StorePage => (Some(icons::STORE), t!("Store page"), Some(MenuAct::Store)),
             _ => (None, "", None),
         };
-        let last = last_played(ctx.state, e).or_else(|| self.shortcut_played(e.app_id)).map(ui::date);
-        let played = minutes_played(ctx.state, e).filter(|m| *m > 0).map(ui::playtime);
+        let last = self.last_played(e).map(ui::date);
+        let played = self.minutes_played(e).filter(|m| *m > 0).map(ui::playtime);
         let info = w::TileInfo { action: icon, action_tip: tip, last_played: last.as_deref(), playtime: played.as_deref() };
         let (r, clicked) = w::game_card_info(ui, t, &shortcuts::capsule(id), &shortcuts::header(id), e.name, ready(e), width, &info);
         self.game_menu(t, &r, id, e.installed.is_some(), ctx.state.playing == Some(id));
@@ -600,8 +607,8 @@ impl Library {
                 ui.set_clip_rect(ui.clip_rect().intersect(Rect::from_min_max(pos2(buttons.left(), rect.top()), pos2(buttons.left() + room, rect.bottom()))));
                 // The facts, most important first, while they fit whole.
                 let mut facts = vec![
-                    Fact::new(icons::CALENDAR, t!("Last played"), last_played(ctx.state, e).or_else(|| self.shortcut_played(e.app_id)).map(ui::date).unwrap_or_else(|| t!("Never").to_string())),
-                    Fact::new(icons::CLOCK, t!("Play time"), minutes_played(ctx.state, e).map(ui::playtime).unwrap_or_else(|| "—".into())),
+                    Fact::new(icons::CALENDAR, t!("Last played"), self.last_played(e).map(ui::date).unwrap_or_else(|| t!("Never").to_string())),
+                    Fact::new(icons::CLOCK, t!("Play time"), self.minutes_played(e).map(ui::playtime).unwrap_or_else(|| "—".into())),
                 ];
                 if let Some((got, total)) = achievements(ctx.state, id) {
                     facts.push(Fact { bar: Some(got as f32 / total as f32), ..Fact::new(icons::TROPHY, t!("Achievements"), format!("{got}/{total}")) });
@@ -1495,22 +1502,6 @@ fn icon_stat_width(ui: &Ui, t: &Theme, label: &str, value: &str, bar: bool) -> f
     let l = p.layout_no_wrap(label.to_uppercase(), t.typography.body_m.font(), t.text_dim).size().x;
     let v = p.layout_no_wrap(value.to_string(), t.typography.body_l.font(), t.text).size().x + if bar { 65.0 + t.spacing.md } else { 0.0 };
     (t.typography.body_l.size * 1.9).round() + t.spacing.md + l.max(v) + 1.0
-}
-
-/// When a game was last played: this PC's record, else the account's.
-pub(super) fn last_played(state: &client::State, e: &Entry) -> Option<u64> {
-    e.installed.and_then(|g| g.last_played).filter(|t| *t > 0).or_else(|| match state.player_games.get(&state.steam_id) {
-        Some(Ok(list)) => list.iter().find(|g| g.app_id == e.app_id).and_then(|g| g.last_played),
-        _ => None,
-    })
-}
-
-/// Minutes played: this PC's record, else the account's.
-pub(super) fn minutes_played(state: &client::State, e: &Entry) -> Option<u64> {
-    e.installed.and_then(|g| g.playtime_minutes).or_else(|| match state.player_games.get(&state.steam_id) {
-        Some(Ok(list)) => list.iter().find(|g| g.app_id == e.app_id).map(|g| g.playtime_minutes),
-        _ => None,
-    })
 }
 
 /// (unlocked, total) achievements, when Steam has sent them.

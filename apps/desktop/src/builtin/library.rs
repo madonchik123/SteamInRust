@@ -320,6 +320,22 @@ fn last_played_first<'a>(games: &'a [InstalledGame], account: &[model::PlayerGam
     played.into_iter().map(|(_, g)| g).collect()
 }
 
+/// The two fields the library needs from the account's play history.
+struct PlayStats {
+    last_played: Option<u64>,
+    minutes: u64,
+}
+
+/// Keep the shelf in play order, skipping games absent from this view.
+fn recent_entries<'a>(games: Vec<Entry<'a>>, ids: &[AppId]) -> Vec<Entry<'a>> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    // If two entries share an ID, keep the first match as before.
+    let by_id: HashMap<_, _> = games.into_iter().rev().map(|e| (e.app_id, e)).collect();
+    ids.iter().filter_map(|id| by_id.get(id).copied()).collect()
+}
+
 /// A game's main button, see [`Library::main_action`].
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum MainAction {
@@ -415,8 +431,8 @@ pub struct Library {
     open_dynamic: Option<String>,
     /// What friends named in dynamic filters own, by account id.
     friend_games: client::collections::FriendGames,
-    /// Games this account has played, for the filters.
-    played_ids: std::collections::HashSet<AppId>,
+    /// Account history indexed once when Steam sends it, shared by both library layouts.
+    play_history: HashMap<AppId, PlayStats>,
     /// Friends whose games were asked for this session.
     asked_friends: BTreeSet<model::SteamId>,
     adv: AdvFilters,
@@ -522,6 +538,7 @@ impl Extension for Library {
         match event {
             client::Event::VerifyFinished { app_id, result } => self.verify_finished(ctx, *app_id, result),
             client::Event::LoggedIn { steam_id, .. } => {
+                self.refresh_play_history(ctx.state);
                 // Another account has other friends and family.
                 self.asked_friends_play.clear();
                 self.asked_family = false;
@@ -544,7 +561,13 @@ impl Extension for Library {
                 self.refresh_dynamic_data(ctx);
                 self.sync_collections(ctx);
             }
-            client::Event::PlayerGames { .. } => self.refresh_dynamic_data(ctx),
+            client::Event::LoggedOut { .. } | client::Event::LoginFailed(_) => self.play_history.clear(),
+            client::Event::PlayerGames { steam_id, .. } => {
+                if *steam_id == ctx.state.steam_id {
+                    self.refresh_play_history(ctx.state);
+                }
+                self.refresh_dynamic_data(ctx);
+            }
             client::Event::SteamCollectionsSaved(Err(e)) => {
                 ctx.toast(t!("Couldn't save your collections to Steam: {error}", error = i18n::tr_dyn(e)));
             }
@@ -1273,13 +1296,34 @@ impl Library {
         }
     }
 
+    fn refresh_play_history(&mut self, state: &client::State) {
+        self.play_history.clear();
+        if let Some(Ok(games)) = state.player_games.get(&state.steam_id) {
+            self.play_history.reserve(games.len());
+            for g in games {
+                self.play_history.entry(g.app_id).or_insert(PlayStats { last_played: g.last_played, minutes: g.playtime_minutes });
+            }
+        }
+    }
+
+    fn last_played(&self, e: &Entry) -> Option<u64> {
+        e.installed
+            .and_then(|g| g.last_played)
+            .filter(|t| *t > 0)
+            .or_else(|| self.play_history.get(&e.app_id).and_then(|g| g.last_played))
+            .or_else(|| self.shortcut_played(e.app_id))
+    }
+
+    fn minutes_played(&self, e: &Entry) -> Option<u64> {
+        e.installed.and_then(|g| g.playtime_minutes).or_else(|| self.play_history.get(&e.app_id).map(|g| g.minutes))
+    }
+
     fn filtered<'a>(&self, ctx: &'a Ctx) -> Vec<Entry<'a>> {
         self.filtered_in(ctx.state, ctx.local, self.filter)
     }
 
-    /// The games that match the search, `filter` and the advanced filters,
-    /// in the chosen order.
-    fn filtered_in<'a>(&self, state: &'a client::State, local: &'a local::LocalState, filter: Filter) -> Vec<Entry<'a>> {
+    /// Match the search and filters before applying a view's own ordering.
+    fn matching<'a>(&self, state: &'a client::State, local: &'a local::LocalState, filter: Filter) -> Vec<Entry<'a>> {
         let mut items = entries(state, local);
         items.extend(self.custom.iter().map(|g| Entry { app_id: g.id, name: shortcuts::intern(&g.name), installed: None, owned: None }));
         let q = self.search.to_lowercase();
@@ -1290,10 +1334,15 @@ impl Library {
                     Filter::Installed => e.installed.is_some() || is_shortcut(e.app_id),
                 }
                 && (self.show_hidden || !self.hidden.contains(&e.app_id))
-                && self.adv_match(state, e)
+                && self.adv_match(e)
         });
+        items
+    }
+
+    fn filtered_in<'a>(&self, state: &'a client::State, local: &'a local::LocalState, filter: Filter) -> Vec<Entry<'a>> {
+        let mut items = self.matching(state, local, filter);
         match self.sort {
-            Sort::Name => items.sort_by_key(|e| e.name.to_lowercase()),
+            Sort::Name => items.sort_by_cached_key(|e| e.name.to_lowercase()),
             Sort::Added => items.sort_by_key(|e| std::cmp::Reverse(e.owned.map(|o| o.added))),
             Sort::Recent => items.sort_by_key(|e| std::cmp::Reverse(e.installed.and_then(|g| g.last_played).or_else(|| self.shortcut_played(e.app_id)))),
             Sort::Playtime => items.sort_by_key(|e| std::cmp::Reverse(e.installed.and_then(|g| g.playtime_minutes))),
@@ -1313,7 +1362,7 @@ impl Library {
     }
 
     /// Whether a game passes the advanced filters.
-    fn adv_match(&self, state: &client::State, e: &Entry) -> bool {
+    fn adv_match(&self, e: &Entry) -> bool {
         let f = &self.adv;
         // Tools (Proton, runtimes, servers…) only when asked for, like Steam.
         if e.owned.is_some_and(|o| o.is_tool()) && !f.kinds.iter().any(|k| k == "tool" || k == "config") {
@@ -1323,21 +1372,14 @@ impl Library {
             return true;
         }
         let o = e.owned;
-        let minutes = e
-            .installed
-            .and_then(|g| g.playtime_minutes)
-            .or_else(|| match state.player_games.get(&state.steam_id) {
-                Some(Ok(list)) => list.iter().find(|g| g.app_id == e.app_id).map(|g| g.playtime_minutes),
-                _ => None,
-            })
-            .unwrap_or(0);
+        let minutes = || self.minutes_played(e).unwrap_or(0);
         let ready = e.installed.is_some() || is_shortcut(e.app_id);
         let play_ok = f.play.is_empty()
             || f.play.iter().any(|p| match p {
                 0 => ready,
                 1 => !ready,
-                2 => minutes > 0,
-                _ => minutes == 0,
+                2 => minutes() > 0,
+                _ => minutes() == 0,
             });
         let kind_ok = f.kinds.is_empty() || o.is_some_and(|o| f.kinds.contains(&o.kind));
         let genre_ok = f.genres.is_empty() || o.is_some_and(|o| o.genres.iter().any(|g| f.genres.contains(g)));
@@ -1514,8 +1556,8 @@ impl Library {
 
             // Recent games: everything played lately, installed or not, one row.
             let first = recent.first().map(|g| g.app_id);
-            let all = entries(state, local);
-            let shelf: Vec<Entry> = ids.iter().filter(|id| Some(**id) != first).filter_map(|id| all.iter().find(|e| e.app_id == *id)).map(|e| Entry { app_id: e.app_id, name: e.name, installed: e.installed, owned: e.owned }).collect();
+            let mut shelf = recent_entries(entries(state, local), &ids);
+            shelf.retain(|e| Some(e.app_id) != first);
             if !shelf.is_empty() {
                 ui.label(w::heading_s(t, t!("Recent games").to_uppercase(), t.text));
                 ui.add_space(t.spacing.xl);
@@ -2648,6 +2690,50 @@ mod installed_first_tests {
 
     fn game(app_id: AppId) -> InstalledGame {
         InstalledGame { app_id, name: String::new(), install_dir: Default::default(), library: Default::default(), size_on_disk: 0, last_updated: None, last_update_bytes: None, update_at: None, update_bytes: None, last_played: None, playtime_minutes: None, state: model::InstallState::Installed }
+    }
+
+    #[test]
+    fn installs_merge_once_and_local_only_games_keep_disk_order() {
+        let app = model::OwnedApp { app_id: 2, name: "Owned".into(), ..Default::default() };
+        let state = client::State { apps: Some([(2, app)].into()), ..Default::default() };
+        let mut local = local::LocalState::default();
+        local.games = vec![game(3), game(2), game(1), game(3), game(2)];
+        let games = entries(&state, &local);
+        assert_eq!(games.iter().map(|e| e.app_id).collect::<Vec<_>>(), [2, 3, 1]);
+        assert!(games[0].owned.is_some() && games[0].installed.is_some());
+        assert!(games[1..].iter().all(|e| e.owned.is_none() && e.installed.is_some()));
+    }
+
+    #[test]
+    fn history_respects_local_values_and_clears_on_account_change_or_error() {
+        let mut lib = Library::default();
+        let mut state = client::State { steam_id: 1, ..Default::default() };
+        let mut installed = game(7);
+        installed.last_played = Some(0);
+        installed.playtime_minutes = Some(0);
+        let local = Entry { app_id: 7, name: "Game", installed: Some(&installed), owned: None };
+        let remote = Entry { installed: None, ..local };
+        let stats = model::PlayerGame { app_id: 7, last_played: Some(100), playtime_minutes: 30, ..Default::default() };
+        state.player_games.insert(1, Ok(vec![stats]));
+        lib.refresh_play_history(&state);
+        // A zero timestamp is missing, but zero minutes is a real local value.
+        assert_eq!(lib.last_played(&local), Some(100));
+        assert_eq!(lib.minutes_played(&local), Some(0));
+        assert_eq!(lib.minutes_played(&remote), Some(30));
+        lib.adv.play.insert(2);
+        assert!(lib.adv_match(&remote) && !lib.adv_match(&local));
+        assert!(lib.facts(&remote).played);
+
+        state.steam_id = 2;
+        lib.refresh_play_history(&state);
+        assert_eq!(lib.last_played(&remote), None);
+        assert!(!lib.facts(&remote).played);
+        state.steam_id = 1;
+        lib.refresh_play_history(&state);
+        state.player_games.insert(1, Err("offline".into()));
+        lib.refresh_play_history(&state);
+        assert_eq!(lib.minutes_played(&remote), None);
+        assert!(!lib.adv_match(&remote));
     }
 
     #[test]
