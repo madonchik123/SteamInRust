@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.28.1](https://github.com/madonchik123/SteamInRust/compare/v0.28.0...v0.28.1) (2026-12-27)
+
+
+### Fixes
+
+* page click/cursor flicker ([#312](https://github.com/madonchik123/SteamInRust/issues/312), [#313](https://github.com/madonchik123/SteamInRust/issues/313)), comment HTML stripping ([#312](https://github.com/madonchik123/SteamInRust/issues/312)), installer quit loop ([#311](https://github.com/madonchik123/SteamInRust/issues/311)), and drag perf ([#314](https://github.com/madonchik123/SteamInRust/issues/314)) ([5b47aa4](https://github.com/madonchik123/SteamInRust/commit/5b47aa4c2d2cfd0282ba48ae42cf6b69b4c321bd))
+
+
+### Faster
+
+* speed up sorting and browsing large game libraries ([#309](https://github.com/madonchik123/SteamInRust/issues/309)) ([9ce423c](https://github.com/madonchik123/SteamInRust/commit/9ce423c3c7cb6a247176d8ed430b64000e7d74fd))
+
 ## [0.28.0](https://github.com/madonchik123/SteamInRust/compare/v0.27.0...v0.28.0) (2026-12-27)
 
 
