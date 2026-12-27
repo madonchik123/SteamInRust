@@ -612,19 +612,20 @@ fn flag(ui: &Ui, t: &Theme, img: Rect, label: &str, color: Color32, starred: boo
 
 /// A filled five-pointed star (the icon font only has its outline).
 pub(super) fn star(ui: &Ui, c: egui::Pos2, radius: f32, color: Color32) {
+    // Inner radius ratio of a classic straight-armed pentagram: cos(72°)/cos(36°).
+    let inner = radius * 0.381_966;
     let at = |i: usize| {
         let a = std::f32::consts::PI * (i as f32 / 5.0 - 0.5);
-        c + vec2(a.cos(), a.sin()) * if i % 2 == 0 { radius } else { radius * 0.45 }
+        c + vec2(a.cos(), a.sin()) * if i % 2 == 0 { radius } else { inner }
     };
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(c, color);
-    for i in 0..10 {
-        mesh.colored_vertex(at(i), color);
+    let pts: [egui::Pos2; 10] = std::array::from_fn(at);
+    // Draw five overlapping convex triangles (one per arm, spanning to the two
+    // opposite inner vertices) so egui feathers every outer edge cleanly with
+    // exact collinear arms instead of a chunky unfeathered raw mesh.
+    for k in 0..5 {
+        let tri = vec![pts[k * 2], pts[(k * 2 + 3) % 10], pts[(k * 2 + 7) % 10]];
+        ui.painter().add(egui::Shape::convex_polygon(tri, color, Stroke::NONE));
     }
-    for i in 0..10u32 {
-        mesh.add_triangle(0, i + 1, (i + 1) % 10 + 1);
-    }
-    ui.painter().add(mesh);
 }
 
 /// A price as the store writes it, ending at `right`, `height` tall: the

@@ -266,11 +266,10 @@ pub fn show(app: &mut SteamApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
     if ctx.embed_viewports() {
         return;
     }
-    // Only register/run the deferred viewport when open or creating it for the
-    // first time hidden (when hidden, skip GL painting on every parent repaint).
-    if !open && exists {
-        return;
-    }
+    // Always emit `show_viewport_deferred` so `eframe` keeps the hidden
+    // Friends viewport alive instead of destroying and recreating a new
+    // Win32 window + GL context every frame (#296, #313). When hidden, the
+    // callback returns early and `eframe` skips painting it.
     struct AppPtr(*mut SteamApp);
     // SAFETY: only used on the UI thread (deferred viewport callbacks run on
     // the UI thread outside `App::ui`, matching `overlay::keep_ticking`).
