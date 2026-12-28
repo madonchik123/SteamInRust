@@ -3713,3 +3713,6 @@
 "Selected: {n} games · {size}" = "Выбрано игр: {n} · {size}"
 "Move selected…" = "Перенести выбранные…"
 "Clear selection" = "Снять выделение"
+"Games in common" = "Общие игры"
+"Installed here" = "Установлены здесь"
+"Game modes are shown for titles with details in your library." = "Режимы игры доступны для игр, сведения о которых есть в вашей библиотеке."

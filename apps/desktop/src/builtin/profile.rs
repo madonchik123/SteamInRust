@@ -38,6 +38,45 @@ enum GameSort {
     Name,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+struct GameFilters {
+    common: bool,
+    installed: bool,
+    online_coop: bool,
+    multiplayer: bool,
+}
+
+impl GameFilters {
+    // Only the local library has category metadata. Missing tags don't establish support.
+    fn matches(self, app: Option<&model::OwnedApp>, installed: bool) -> bool {
+        let categories = app.map(|a| a.categories.as_slice()).unwrap_or_default();
+        (!self.common || app.is_some())
+            && (!self.installed || installed)
+            && (!self.online_coop || categories.contains(&38))
+            && (!self.multiplayer || [1, 36, 37, 27, 20, 24, 38].iter().any(|c| categories.contains(c)))
+    }
+
+    fn controls(&mut self, ui: &mut Ui, t: &Theme) -> bool {
+        let before = *self;
+        ui.horizontal_wrapped(|ui| {
+            for (on, label) in [
+                (&mut self.common, t!("Games in common")),
+                (&mut self.installed, t!("Installed here")),
+                (&mut self.online_coop, t!("Online co-op")),
+                (&mut self.multiplayer, t!("Multiplayer")),
+            ] {
+                if w::chip(ui, t, label, *on).clicked() {
+                    *on = !*on;
+                }
+            }
+        });
+        if self.online_coop || self.multiplayer {
+            ui.label(w::body_s(t, t!("Game modes are shown for titles with details in your library."), t.text_dim));
+        }
+        before != *self
+    }
+}
+
 /// Games per page on a profile's games list.
 const GAMES_PER_PAGE: usize = 10;
 
@@ -50,6 +89,7 @@ pub struct Profile {
     sub: Sub,
     games_search: String,
     games_sort: GameSort,
+    games_filters: GameFilters,
     games_page: usize,
     showcase_requested: HashSet<SteamId>,
     comments_requested: HashSet<SteamId>,
@@ -163,6 +203,7 @@ impl Extension for Profile {
             self.badge_open = Some(format!("https://steamcommunity.com/profiles/{id}/gamecards/{app}/"));
         }
         self.games_search.clear();
+        self.games_filters = GameFilters::default();
         self.games_page = 0;
         self.list_search.clear();
         self.list_page = 0;
@@ -904,24 +945,25 @@ impl Profile {
     }
 
     /// The games someone has (or this PC's history for you).
-    fn player_games(ctx: &Ctx, id: SteamId) -> Option<Result<Vec<model::PlayerGame>, String>> {
-        let mut r = ctx.state.player_games.get(&id).cloned()?;
-        if let Ok(games) = &mut r {
-            if games.is_empty() && id == ctx.state.steam_id {
-                *games = ctx
-                    .local
-                    .games
-                    .iter()
-                    .map(|g| model::PlayerGame { app_id: g.app_id, name: g.name.clone(), playtime_minutes: g.playtime_minutes.unwrap_or(0), playtime_2weeks: 0, last_played: g.last_played, icon: None })
-                    .collect();
+    fn player_games<'a>(ctx: &Ctx<'a>, id: SteamId) -> Option<Result<std::borrow::Cow<'a, [model::PlayerGame]>, String>> {
+        use std::borrow::Cow;
+        Some(match ctx.state.player_games.get(&id)? {
+            Ok(games) if games.is_empty() && id == ctx.state.steam_id => {
+                let games = ctx.local.games.iter().map(|g| model::PlayerGame {
+                    app_id: g.app_id, name: g.name.clone(), playtime_minutes: g.playtime_minutes.unwrap_or(0),
+                    playtime_2weeks: 0, last_played: g.last_played, icon: None,
+                }).collect();
+                Ok(Cow::Owned(games))
             }
-        }
-        Some(r)
+            Ok(games) => Ok(Cow::Borrowed(games)),
+            Err(e) => Err(e.clone()),
+        })
     }
 
     /// Counts and the most played games (Figma "Game Collector").
     fn collection(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, d: &FrameData) {
-        let Some(Ok(mut games)) = Self::player_games(ctx, d.id) else { return };
+        let Some(Ok(games)) = Self::player_games(ctx, d.id) else { return };
+        let mut games: Vec<_> = games.iter().collect();
         if games.is_empty() {
             return;
         }
@@ -1000,7 +1042,8 @@ impl Profile {
             section(ui, t, t!("Recent Activity"), "", |ui| loading_rows(ui, t, 3, t.dense(94.0)));
             return;
         };
-        let Ok(mut games) = result else { return };
+        let Ok(games) = result else { return };
+        let mut games: Vec<_> = games.iter().collect();
         let recent_minutes: u64 = games.iter().map(|g| g.playtime_2weeks).sum();
         games.sort_by_key(|g| std::cmp::Reverse((g.playtime_2weeks, g.last_played)));
         let note = t!("{hours} hours past 2 weeks", hours = format!("{:.1}", recent_minutes as f64 / 60.0));
@@ -1218,15 +1261,6 @@ impl Profile {
         if !d.mine && shared > 0 {
             note = format!("{note} · {}", t!("{n} in common with you", n = shared));
         }
-        let q = self.games_search.trim().to_lowercase();
-        let mut list: Vec<_> = games.iter().filter(|g| q.is_empty() || g.name.to_lowercase().contains(&q)).cloned().collect();
-        match self.games_sort {
-            GameSort::Recent => list.sort_by_key(|g| std::cmp::Reverse(g.last_played.unwrap_or(0))),
-            GameSort::Playtime => list.sort_by_key(|g| std::cmp::Reverse(g.playtime_minutes)),
-            GameSort::Name => list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
-        }
-        let pages = list.len().div_ceil(GAMES_PER_PAGE).max(1);
-        self.games_page = self.games_page.min(pages - 1);
         let mut open = None;
         section(ui, t, "", &note, |ui| {
             // The tabs strip: sorting on the left, search on the right.
@@ -1250,6 +1284,26 @@ impl Profile {
                     }
                 });
             });
+            if !d.mine && self.games_filters.controls(ui, t) {
+                self.games_page = 0;
+            }
+            let filters = if d.mine { GameFilters::default() } else { self.games_filters };
+            let installed = filters.installed.then(|| ctx.local.games.iter().map(|g| g.app_id).collect::<HashSet<_>>());
+            let q = self.games_search.trim().to_lowercase();
+            let mut list: Vec<_> = games.iter().filter(|g| {
+                (q.is_empty() || g.name.to_lowercase().contains(&q))
+                    && (filters == GameFilters::default() || filters.matches(
+                        ctx.state.apps.as_ref().and_then(|apps| apps.get(&g.app_id)),
+                        installed.as_ref().is_some_and(|ids| ids.contains(&g.app_id)),
+                    ))
+            }).collect();
+            match self.games_sort {
+                GameSort::Recent => list.sort_by_key(|g| std::cmp::Reverse(g.last_played.unwrap_or(0))),
+                GameSort::Playtime => list.sort_by_key(|g| std::cmp::Reverse(g.playtime_minutes)),
+                GameSort::Name => list.sort_by_cached_key(|g| g.name.to_lowercase()),
+            }
+            let pages = list.len().div_ceil(GAMES_PER_PAGE).max(1);
+            self.games_page = self.games_page.min(pages - 1);
             if list.is_empty() {
                 ui.label(w::body_m(t, t!("No games match your search."), t.text_faint));
             }
@@ -1581,6 +1635,40 @@ pub(crate) fn paint_profile_background(ui: &Ui, t: &Theme, rect: Rect, still: Op
 #[cfg(test)]
 mod tests {
     use extensions::Extension;
+
+    #[test]
+    fn game_filters_combine_and_require_known_categories() {
+        let mut f = super::GameFilters::default();
+        assert!(f.matches(None, false));
+        f.installed = true;
+        assert!(f.matches(None, true));
+        f.common = true;
+        assert!(!f.matches(None, true));
+        let mut game = model::OwnedApp::default();
+        assert!(f.matches(Some(&game), true));
+        assert!(!f.matches(Some(&game), false));
+        f.multiplayer = true;
+        assert!(!f.matches(Some(&game), true));
+        game.categories = vec![36];
+        assert!(f.matches(Some(&game), true));
+        f.online_coop = true;
+        assert!(!f.matches(Some(&game), true));
+        game.categories = vec![38];
+        assert!(f.matches(Some(&game), true));
+        assert!(!f.matches(None, true));
+    }
+
+    #[test]
+    fn switching_profiles_resets_game_filters_and_pagination() {
+        let mut p = super::Profile::default();
+        p.games_filters.common = true;
+        p.games_page = 7;
+        p.games_search = "example".into();
+        p.on_navigate("profile", Some("42/games"));
+        assert!(p.games_filters == super::GameFilters::default());
+        assert!(p.games_search.is_empty());
+        assert_eq!(p.games_page, 0);
+    }
 
     /// The top bar's name menu opens your own parts with no id.
     #[test]
