@@ -11,6 +11,8 @@ use ui::{Theme, icons, widgets as w};
 
 #[path = "settings_client.rs"]
 mod like_client;
+#[path = "settings_storage.rs"]
+mod storage;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Section {
@@ -117,6 +119,7 @@ pub type SharedFlags = std::sync::Arc<std::sync::Mutex<AppFlags>>;
 
 pub struct Settings {
     section: Section,
+    storage: storage::Storage,
     /// Account details, purchase history, licenses, family.
     acct: super::settings_account::AccountPages,
     flags: SharedFlags,
@@ -140,6 +143,7 @@ impl Settings {
     pub fn new(flags: SharedFlags) -> Self {
         Self {
             section: Section::default(),
+            storage: Default::default(),
             acct: Default::default(),
             flags,
             handler: None,
@@ -268,7 +272,10 @@ impl Extension for Settings {
                     }),
                     Section::Overlay => overlay(ui, &t, ctx, &self.flags),
                     Section::Controller => controller_section(ui, &t, &self.controller_fw),
-                    Section::Folders => folders(ui, &t, ctx),
+                    Section::Folders => {
+                        folders(ui, &t, ctx);
+                        self.storage.show(ui, &t, ctx.local);
+                    }
                     Section::About => about(ui, &t),
                 }
             },
