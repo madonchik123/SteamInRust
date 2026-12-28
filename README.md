@@ -55,6 +55,13 @@ Grab binaries from [GitHub Releases](https://github.com/madonchik123/SteamInRust
 
 ---
 
+## Library and download settings
+
+- In **Settings → Storage**, choose a library folder and sort installed games by size or last played. Select games to see their combined size. **Move selected** opens the move dialog, where you can review the destination and available space before moving any files.
+- On a friend’s **Games** page, combine **Games in common** and **Installed here** to see which shared games are on this computer. **Online co-op** and **Multiplayer** use the game details already in your library. Private game lists stay hidden.
+- In **Downloads**, select the gear icon and set a **Temporary speed limit** in KB/s. Choose 15 minutes, 30 minutes, or 1 hour. The saved limit resumes when the timer ends, when you select **Restore now**, or when you restart the client.
+- Search **Settings** for a control by name. For example, enter `FPS`, `cache`, or `bandwidth` and select a result to go directly to it.
+
 ## Screenshots
 
 <table>
