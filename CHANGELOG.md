@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.29.0](https://github.com/madonchik123/SteamInRust/compare/v0.28.1...v0.29.0) (2026-12-28)
+
+
+### New
+
+* add storage sorting, shared game filters, temporary speed limits and settings search ([#327](https://github.com/madonchik123/SteamInRust/issues/327)) ([a461248](https://github.com/madonchik123/SteamInRust/commit/a4612486e109c2ea04498c031cb68e66f6991d58))
+* download and disk write speeds show at any window size ([#330](https://github.com/madonchik123/SteamInRust/issues/330)) ([94147b8](https://github.com/madonchik123/SteamInRust/commit/94147b8830bf323a4a06139e67b037e3321ed1a8))
+* drag the header's sections (Store, Library, Community, …) into any order ([#331](https://github.com/madonchik123/SteamInRust/issues/331)) ([26c96ad](https://github.com/madonchik123/SteamInRust/commit/26c96adb6f841a907f78c49be5d306fe6cc345f3))
+* drag whole cards in your wishlist like Steam, and clicking a game opens its store page again ([#320](https://github.com/madonchik123/SteamInRust/issues/320)) ([f60c89a](https://github.com/madonchik123/SteamInRust/commit/f60c89af0d4f9f8e4cd25ff92306e1cf0cda082c))
+* games show under Ready to play as soon as they start downloading ([#329](https://github.com/madonchik123/SteamInRust/issues/329)) ([b1a945c](https://github.com/madonchik123/SteamInRust/commit/b1a945cbbb0a2d09c8b8d3f668435e3abcc45477))
+
+
+### Fixes
+
+* a short network delay no longer cuts holes in voice chat ([#334](https://github.com/madonchik123/SteamInRust/issues/334)) ([8041f62](https://github.com/madonchik123/SteamInRust/commit/8041f626e56a0af322cc5914b0d2ca4bbaaad751))
+* dropdown menu alignment and profile items ([#317](https://github.com/madonchik123/SteamInRust/issues/317)), dock chat on right option ([#316](https://github.com/madonchik123/SteamInRust/issues/316)) ([#319](https://github.com/madonchik123/SteamInRust/issues/319)) ([a97496d](https://github.com/madonchik123/SteamInRust/commit/a97496d0cfb40271aa6e567d38274665c7e57bea))
+* games started by a launcher of the other bitness find your Steam login ([#325](https://github.com/madonchik123/SteamInRust/issues/325)) ([#328](https://github.com/madonchik123/SteamInRust/issues/328)) ([c51843e](https://github.com/madonchik123/SteamInRust/commit/c51843e27c2108ae31dd0a33ddc83600da5e8f65))
+* resolve issues [#321](https://github.com/madonchik123/SteamInRust/issues/321), [#323](https://github.com/madonchik123/SteamInRust/issues/323), and [#326](https://github.com/madonchik123/SteamInRust/issues/326) across images, dialogs, overlay, tray, and StopGame ([#332](https://github.com/madonchik123/SteamInRust/issues/332)) ([df971d8](https://github.com/madonchik123/SteamInRust/commit/df971d8cfe4e13c96d1544a601d2d7cbfd04519d))
+
 ## [0.28.1](https://github.com/madonchik123/SteamInRust/compare/v0.28.0...v0.28.1) (2026-12-27)
 
 
