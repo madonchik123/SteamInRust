@@ -85,6 +85,10 @@ pub struct Overlay {
     power_asked: Option<(Leave, Instant)>,
     /// Focus was given to the overlay since it opened.
     focused: bool,
+    /// When the overlay was last opened (grace window before auto-close).
+    opened_at: Option<Instant>,
+    /// Whether the OS actually reported focus on the overlay viewport.
+    focus_seen: bool,
     /// The window that had focus when the overlay opened (the game), so it
     /// gets focus back when the overlay closes.
     game_window: isize,
@@ -164,6 +168,8 @@ impl Overlay {
             wins,
             power_asked: None,
             focused: false,
+            opened_at: None,
+            focus_seen: false,
             game_window: 0,
             passthrough: None,
             asked: false,
@@ -289,6 +295,8 @@ impl Overlay {
             mac::set_accessory(true);
             self.open = true;
             self.focused = false;
+            self.opened_at = Some(Instant::now());
+            self.focus_seen = false;
             self.pad_focus = 0;
             self.pad_queue.clear();
             self.game_window = foreground_window();
@@ -297,6 +305,8 @@ impl Overlay {
 
     fn close(&mut self) {
         self.open = false;
+        self.opened_at = None;
+        self.focus_seen = false;
         self.pad_mode = false;
         self.pad_queue.clear();
         #[cfg(target_os = "macos")]
@@ -805,9 +815,15 @@ pub fn show(app: &mut SteamApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
     let viewport = egui::ViewportId::from_hash_of("steam-rs-overlay");
     // Auto-close if the user Alt+Tab'd away from the game so the topmost
     // transparent overlay doesn't stay stuck over other apps (#304).
-    if active && app.overlay.focused && app.overlay.game.is_some() && !app.overlay.game_front {
+    // Wait until the OS actually confirms focus (or a short grace window)
+    // so pressing Shift+Tab doesn't flash 1 frame and immediately close (#323).
+    if active && app.overlay.focused && app.overlay.game.is_some() {
         let overlay_focused = ctx.input(|i| i.raw.viewports.get(&viewport).and_then(|v| v.focused)).unwrap_or(false);
-        if !overlay_focused {
+        if overlay_focused {
+            app.overlay.focus_seen = true;
+        } else if !app.overlay.game_front
+            && (app.overlay.focus_seen || app.overlay.opened_at.is_some_and(|at| at.elapsed() >= std::time::Duration::from_millis(1200)))
+        {
             app.overlay.close();
             app.overlay.passthrough = None;
             return;
@@ -857,7 +873,8 @@ fn content(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>
     if active && (app.bigpicture.active || app.overlay.pad_mode) {
         return bp_overlay_content(app, ui, t, actions);
     }
-    let close = active && ui.input(|i| i.key_pressed(Key::Escape) || (i.modifiers.shift && i.key_pressed(Key::Tab)) || i.viewport().close_requested());
+    let settled = app.overlay.opened_at.is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(250));
+    let close = active && ui.input(|i| i.key_pressed(Key::Escape) || (settled && i.modifiers.shift && i.key_pressed(Key::Tab)) || i.viewport().close_requested());
     // Dim the game, like Steam does (nothing but pinned windows when closed).
     let fill = if active { Color32::from_black_alpha(150) } else { Color32::TRANSPARENT };
     egui::CentralPanel::default().frame(egui::Frame::new().fill(fill)).show(ui, |ui| {
@@ -1021,8 +1038,13 @@ fn bp_overlay_content(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut 
                             }
                             let av = Rect::from_center_size(pos2(r.left() + 30.0, r.center().y), vec2(36.0, 36.0));
                             w::paint_presence_avatar(ui, t, av, &art::avatar(p.avatar_hash.as_deref()), Some(crate::shell::status_color(t, p)));
-                            ui.painter().text(pos2(av.right() + 14.0, r.center().y), Align2::LEFT_CENTER, p.display_name(), w::font_semibold(16.0), t.text);
                             let unread = app.state.unread.get(&p.steam_id).copied().unwrap_or(0);
+                            let text_x = av.right() + 14.0;
+                            let right = if unread > 0 { r.right() - 44.0 } else { r.right() - 12.0 };
+                            let mut job = egui::text::LayoutJob::simple_singleline(p.display_name().to_string(), w::font_semibold(16.0), t.text);
+                            job.wrap = egui::text::TextWrapping::truncate_at_width((right - text_x).max(20.0));
+                            let g = ui.painter().layout_job(job);
+                            ui.painter().galley(pos2(text_x, r.center().y - g.size().y / 2.0), g, t.text);
                             if unread > 0 {
                                 w::badge(ui.painter(), t, pos2(r.right() - 24.0, r.center().y), unread);
                             }
@@ -1529,17 +1551,38 @@ fn friend_row(app: &mut SteamApp, ui: &mut Ui, t: &Theme, p: &Persona, actions: 
     }
     let color = crate::shell::status_color(t, p);
     let name_color = if p.in_game() { t.in_game } else if offline { t.text_dim } else { t.text };
-    ui.painter().text(pos2(av.right() + 10.0, rect.top() + 15.0), Align2::LEFT_CENTER, &p.name, w::font_semibold(13.5), name_color);
-    ui.painter().text(pos2(av.right() + 10.0, rect.top() + 32.0), Align2::LEFT_CENTER, crate::shell::status_text(&app.state, p), w::font(11.5), if offline { t.text_faint } else { color });
     let unread = app.state.unread.get(&p.steam_id).copied().unwrap_or(0);
+    // Quick actions on hover, like Steam's overlay. The invite matches what
+    // the game reports: its lobby, its match (join string), or just the game.
+    let options = crate::shell::invite_options(&app.state);
+    let text_x = av.right() + 10.0;
+    let action_count = if over && unread == 0 { 1 + usize::from(!options.is_empty()) } else { 0 };
+    let text_right = if unread > 0 {
+        rect.right() - 28.0
+    } else if action_count > 0 {
+        rect.right() - 6.0 - action_count as f32 * 32.0 - 4.0
+    } else {
+        rect.right() - 8.0
+    };
+    let max_text_w = (text_right - text_x).max(20.0);
+    let fit = |ui: &Ui, text: &str, font: egui::FontId, col: Color32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, col);
+        job.wrap.max_width = max_text_w;
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        job.wrap.overflow_character = Some('…');
+        ui.painter().layout_job(job)
+    };
+    let name_g = fit(ui, &p.name, w::font_semibold(13.5), name_color);
+    ui.painter().galley(pos2(text_x, rect.top() + 15.0 - name_g.size().y / 2.0), name_g, name_color);
+    let status_col = if offline { t.text_faint } else { color };
+    let status_g = fit(ui, &crate::shell::status_text(&app.state, p), w::font(11.5), status_col);
+    ui.painter().galley(pos2(text_x, rect.top() + 32.0 - status_g.size().y / 2.0), status_g, status_col);
     if unread > 0 {
         let c = pos2(rect.right() - 14.0, rect.center().y);
         ui.painter().circle_filled(c, 9.0, t.accent);
         ui.painter().text(c, Align2::CENTER_CENTER, unread.to_string(), w::font_bold(10.5), Color32::WHITE);
     }
-    // Quick actions on hover, like Steam's overlay. The invite matches what
-    // the game reports: its lobby, its match (join string), or just the game.
-    let options = crate::shell::invite_options(&app.state);
     let mut invite = None;
     if over && unread == 0 {
         let mut x = rect.right() - 6.0;

@@ -3720,3 +3720,5 @@
 "{rate} KB/s · {minutes} min left" = "{rate} КБ/с · осталось {minutes} мин"
 "Restore now" = "Восстановить сейчас"
 "15 min" = "15 мин"
+"From official Steam: {opts}" = "Из официального Steam: {opts}"
+"Import" = "Импортировать"

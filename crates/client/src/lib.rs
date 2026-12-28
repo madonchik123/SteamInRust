@@ -43,6 +43,12 @@ pub mod game_servers;
 mod gameserver;
 mod input_config;
 pub mod account;
+
+/// `host:port` of the configured HTTP proxy (`STEAMINRUST_PROXY` or the
+/// Windows system HTTP proxy), if any.
+pub fn system_proxy() -> Option<String> {
+    net::connection::proxy()
+}
 mod notify;
 pub mod offline;
 pub mod support;

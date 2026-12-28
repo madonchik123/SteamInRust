@@ -883,8 +883,19 @@ async fn online(
                 Some(Command::StopGame { app_id }) => {
                     if let Some(dir) = st.official.get(&app_id).cloned() {
                         tokio::task::spawn_blocking(move || launch::kill_in_folder(&dir));
-                    } else if let Some(pid) = st.running.get(&app_id).copied() {
-                        tokio::task::spawn_blocking(move || launch::kill_tree(pid));
+                    } else {
+                        let pid = st.running.get(&app_id).copied().filter(|&p| p > 0);
+                        let dir = st.launched_dirs.get(&app_id).cloned();
+                        if pid.is_some() || dir.is_some() {
+                            tokio::task::spawn_blocking(move || {
+                                if let Some(pid) = pid {
+                                    launch::kill_tree(pid);
+                                }
+                                if let Some(dir) = dir {
+                                    launch::kill_in_folder(&dir);
+                                }
+                            });
+                        }
                     }
                 }
                 Some(Command::IdleStart { app_ids, duration, pause_on_launch }) => {

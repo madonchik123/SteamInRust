@@ -223,7 +223,12 @@ impl BytesLoader for ImageCache {
         self.rt.spawn(async move {
             let done = |e: Entry| {
                 if let Entry::Failed(err, _) = &e {
-                    tracing::debug!("picture {uri}: {err}");
+                    static WARNED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+                    if WARNED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20 {
+                        tracing::warn!("picture {uri}: {err}");
+                    } else {
+                        tracing::debug!("picture {uri}: {err}");
+                    }
                 }
                 entries.lock().unwrap().insert(uri.clone(), e);
                 ctx.request_repaint();
@@ -479,11 +484,23 @@ fn validate_parsed_image_url(url: &reqwest::Url) -> Result<(), String> {
     Ok(())
 }
 
+fn is_steam_cdn_host(host: &str) -> bool {
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    ["steamstatic.com", "steamusercontent.com", "steampowered.com", "steamcommunity.com", "akamaihd.net"]
+        .iter()
+        .any(|d| h == *d || h.ends_with(&format!(".{d}")))
+}
+
+fn is_fake_ip_v4(ip: std::net::IpAddr) -> bool {
+    matches!(ip, std::net::IpAddr::V4(v4) if matches!(v4.octets(), [198, 18 | 19, _, _]))
+}
+
 fn resolve_public_addrs(host: &str) -> Result<Vec<std::net::SocketAddr>, String> {
     use std::net::ToSocketAddrs;
+    let steam_cdn = is_steam_cdn_host(host);
     let mut out = Vec::new();
     for addr in (host, 0).to_socket_addrs().map_err(|e| e.to_string())? {
-        if !is_public_ip(addr.ip()) {
+        if !is_public_ip(addr.ip()) && !(steam_cdn && is_fake_ip_v4(addr.ip())) {
             return Err("blocked non-public DNS resolution".into());
         }
         out.push(addr);
@@ -537,7 +554,10 @@ fn image_http_client(proxy: Option<reqwest::Proxy>) -> reqwest::Client {
 }
 
 fn build_http_client() -> reqwest::Client {
-    image_http_client(None)
+    let proxy = client::system_proxy().and_then(|hp| {
+        reqwest::Proxy::all(format!("http://{hp}")).ok()
+    });
+    image_http_client(proxy)
 }
 
 fn validate_image_url(uri: &str) -> Result<reqwest::Url, String> {
@@ -655,6 +675,13 @@ mod ssrf_tests {
         assert!(validate_image_url("http://0177.0.0.1/a.png").is_err());
         assert!(resolve_public_addrs("127.0.0.1").is_err());
         assert!(resolve_public_addrs("169.254.169.254").is_err());
+        assert!(is_steam_cdn_host("shared.fastly.steamstatic.com"));
+        assert!(is_steam_cdn_host("steamstatic.com"));
+        assert!(!is_steam_cdn_host("steamstatic.com.evil.example"));
+        assert!(is_fake_ip_v4("198.18.0.15".parse().unwrap()));
+        assert!(is_fake_ip_v4("198.19.255.1".parse().unwrap()));
+        assert!(!is_fake_ip_v4("127.0.0.1".parse().unwrap()));
+        assert!(!is_fake_ip_v4("169.254.169.254".parse().unwrap()));
     }
 
     #[tokio::test]

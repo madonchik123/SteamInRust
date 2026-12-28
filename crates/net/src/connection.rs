@@ -264,7 +264,7 @@ impl Connection {
 /// `host:port` of the HTTP proxy for the Steam connection.
 /// Checks `STEAMINRUST_PROXY` (`http://host:port`) first, then on Windows
 /// falls back to the system HTTP proxy in Internet Settings.
-fn proxy() -> Option<String> {
+pub fn proxy() -> Option<String> {
     if let Ok(raw) = std::env::var("STEAMINRUST_PROXY") {
         if !raw.trim().is_empty() {
             return parse_proxy_url(&raw);

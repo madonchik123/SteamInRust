@@ -73,6 +73,9 @@ pub struct Props {
     pub ws_selected: std::collections::BTreeSet<u64>,
     pub ws_confirm: bool,
     pub dlc_search: String,
+    /// True once the window has painted its first frame and been made visible
+    /// (prevents a 1-frame white flash when opening Properties on Windows).
+    pub shown: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -97,9 +100,14 @@ impl Library {
         };
         let installed = ctx.local.games.iter().find(|g| g.app_id == app_id).cloned();
         let owned = ctx.state.apps.as_ref().and_then(|a| a.get(&app_id)).cloned();
+        let shown = self.props.as_ref().is_some_and(|p| p.shown);
         // Child viewports inherit the root viewport's transparency when left
         // unset, which leaves the macOS title bar see-through; keep it opaque.
+        // Start hidden until the first frame is drawn to avoid a white flash (#323).
         let mut builder = egui::ViewportBuilder::default().with_transparent(false).with_title(&name).with_inner_size([860.0, 620.0]).with_min_inner_size([700.0, 480.0]);
+        if !shown {
+            builder = builder.with_visible(false);
+        }
         // A preview copy keeps it off the screen, shown once it's there;
         // `--props-size=WxH` sets its size (to check narrow windows).
         if crate::app::offscreen() {
@@ -121,6 +129,11 @@ impl Library {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(crate::app::OFFSCREEN_POS[0] + 6000.0, crate::app::OFFSCREEN_POS[1])));
                         ui.ctx().request_repaint();
                     }
+                }
+            } else if !shown {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                if let Some(p) = &mut self.props {
+                    p.shown = true;
                 }
             }
             let nav = (ui.available_width() * 0.26).clamp(150.0, 210.0);
@@ -147,7 +160,7 @@ impl Library {
                     match tab {
                         PropTab::General => {
                             self.tab_cloud(ui, t, ctx, app_id, &name, installed.as_ref(), owned.as_ref());
-                            self.tab_general(ui, t, app_id, owned.as_ref());
+                            self.tab_general(ui, t, ctx, app_id, owned.as_ref());
                         }
                         PropTab::Compatibility => self.tab_compat(ui, t, app_id, installed.as_ref(), owned.as_ref()),
                         PropTab::Updates => self.tab_updates(ui, t, ctx, app_id, installed.as_ref(), owned.as_ref()),
@@ -351,7 +364,13 @@ impl Library {
         }
     }
 
-    fn tab_general(&mut self, ui: &mut Ui, t: &Theme, app: AppId, owned: Option<&OwnedApp>) {
+    fn tab_general(&mut self, ui: &mut Ui, t: &Theme, ctx: &Ctx, app: AppId, owned: Option<&OwnedApp>) {
+        let steam_opts = if !ctx.local.steam_root.as_os_str().is_empty() && ctx.state.steam_id != 0 {
+            let account = (ctx.state.steam_id & 0xFFFF_FFFF) as u32;
+            local::launch_options(&ctx.local.steam_root, account).remove(&app)
+        } else {
+            None
+        };
         let s = self.settings_mut(app);
         let launch_choices = owned.map(Self::launch_options).unwrap_or_default();
         if launch_choices.len() > 1 {
@@ -374,6 +393,17 @@ impl Library {
         }
         section(ui, t, t!("Launch options"), t!("Extra arguments added when the game starts."), |ui| {
             ui.add(egui::TextEdit::singleline(&mut s.args).hint_text("-novid -fullscreen").desired_width(f32::INFINITY).margin(vec2(10.0, 8.0))).with_edit_menu();
+            if s.args.trim().is_empty() {
+                if let Some(opts) = steam_opts {
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(w::body_s(t, t!("From official Steam: {opts}", opts = &opts), t.text_dim));
+                        if w::button(ui, t, None, t!("Import"), w::Kind::Secondary, w::Size::Sm).clicked() {
+                            s.args = opts;
+                        }
+                    });
+                }
+            }
         });
         section(ui, t, t!("In-game overlay"), t!("Open friends and chat with Shift+Tab while playing."), |ui| {
             w::toggle(ui, t, &mut s.overlay_on);

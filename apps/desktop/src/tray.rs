@@ -277,11 +277,7 @@ fn contents(d: &MenuData, ui: &mut Ui, t: &Theme) -> Option<TrayCmd> {
     ui.add_space(t.spacing.sm);
     separator(ui, t);
     for g in &d.recent {
-        let resp = w::menu_row(ui, t, "", &g.name, false);
-        let icon = egui::Rect::from_center_size(pos2(resp.rect.left() + item_pad, resp.rect.center().y), egui::Vec2::splat(18.0));
-        if !g.icon.as_ref().is_some_and(|url| w::paint_cover(ui, icon, url, t.corner_small())) {
-            w::icon_centered(ui.painter(), icon.center(), icons::CONTROLLER, 15.0, t.look(item, ui::theme::Interact::default()).icon);
-        }
+        let resp = recent_game_row(ui, t, &g.name, g.icon.as_deref());
         if resp.clicked() {
             picked = Some(TrayCmd::Play(g.app_id));
         }
@@ -318,6 +314,35 @@ fn contents(d: &MenuData, ui: &mut Ui, t: &Theme) -> Option<TrayCmd> {
         picked = Some(TrayCmd::Exit);
     }
     picked
+}
+
+fn recent_game_row(ui: &mut Ui, t: &Theme, label: &str, icon_url: Option<&str>) -> egui::Response {
+    let c = &t.components.menu_item;
+    let client = w::client_menus(t);
+    let fid = if client { egui::FontId::new(t.px(13.0), t.font_of(c).family) } else { t.font_of(c) };
+    let pad = if client { t.px(12.0) } else { t.padding_of(c).x };
+    let height = if client { t.px(28.0) } else { t.height_of(c, 38.0) };
+    let icon_size = 18.0;
+    let gap = 8.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let look = t.look(c, w::interact(ui, &resp, false));
+        w::paint_box(ui, t, rect, c, &look, 0.0);
+        let y = rect.center().y;
+        let icon = egui::Rect::from_center_size(pos2(rect.left() + pad + icon_size / 2.0, y), egui::Vec2::splat(icon_size));
+        if !icon_url.is_some_and(|url| w::paint_cover(ui, icon, url, t.corner_small())) {
+            w::icon_centered(ui.painter(), icon.center(), icons::CONTROLLER, 15.0, look.icon);
+        }
+        let x = icon.right() + gap;
+        let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), fid, look.text);
+        job.wrap.max_width = (rect.right() - pad - x).max(10.0);
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        job.wrap.overflow_character = Some('…');
+        let g = ui.painter().layout_job(job);
+        ui.painter().galley(pos2(x, y - g.size().y / 2.0), g, look.text);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn separator(ui: &mut Ui, t: &Theme) {

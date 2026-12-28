@@ -467,6 +467,29 @@ pub fn playtime(root: &Path, account_id: u32) -> HashMap<AppId, Usage> {
         .collect()
 }
 
+/// Per-app launch options from `userdata/<account>/config/localconfig.vdf`.
+pub fn launch_options(root: &Path, account_id: u32) -> HashMap<AppId, String> {
+    let path = root
+        .join("userdata")
+        .join(account_id.to_string())
+        .join("config")
+        .join("localconfig.vdf");
+    let Ok(doc) = read_vdf(&path) else { return HashMap::new() };
+    let Some(apps) = doc.path(&["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"])
+    else {
+        return HashMap::new();
+    };
+    apps.iter()
+        .filter_map(|(id, v)| {
+            let opts = v.as_obj()?.str("LaunchOptions")?.trim();
+            if opts.is_empty() {
+                return None;
+            }
+            Some((id.parse().ok()?, opts.to_string()))
+        })
+        .collect()
+}
+
 /// Open a folder in the system file browser.
 pub fn open_folder(path: &Path) {
     if let Err(e) = open::that_detached(path) {
@@ -575,5 +598,42 @@ mod tests {
             assert!(validate_common_child(&common, &bad).is_err(), "accepted {bad:?}");
         }
         assert!(validate_common_child(&common, &common.join("ValidGame")).is_ok());
+    }
+
+    #[test]
+    fn reads_launch_options_from_localconfig() {
+        let root = std::env::temp_dir().join(format!("sir-local-opts-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cfg = root.join("userdata").join("42").join("config");
+        fs::create_dir_all(&cfg).unwrap();
+        fs::write(
+            cfg.join("localconfig.vdf"),
+            r#"
+"UserLocalConfigStore"
+{
+    "Software"
+    {
+        "Valve"
+        {
+            "Steam"
+            {
+                "apps"
+                {
+                    "730" { "LaunchOptions" "-novid -vulkan" }
+                    "440" { "LaunchOptions" "   " }
+                    "570" { "Playtime" "120" }
+                }
+            }
+        }
+    }
+}
+"#,
+        )
+        .unwrap();
+        let opts = launch_options(&root, 42);
+        assert_eq!(opts.get(&730).map(String::as_str), Some("-novid -vulkan"));
+        assert!(!opts.contains_key(&440));
+        assert!(!opts.contains_key(&570));
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -3720,3 +3720,5 @@
 "{rate} KB/s · {minutes} min left" = "{rate} KB/s · noch {minutes} Min."
 "Restore now" = "Jetzt zurücksetzen"
 "15 min" = "15 Min."
+"From official Steam: {opts}" = "Aus dem offiziellen Steam: {opts}"
+"Import" = "Importieren"

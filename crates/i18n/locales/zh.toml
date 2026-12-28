@@ -3720,3 +3720,5 @@
 "{rate} KB/s · {minutes} min left" = "{rate} KB/s · 剩余 {minutes} 分钟"
 "Restore now" = "立即恢复"
 "15 min" = "15 分钟"
+"From official Steam: {opts}" = "来自官方 Steam：{opts}"
+"Import" = "导入"

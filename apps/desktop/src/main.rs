@@ -66,9 +66,19 @@ fn main() -> eframe::Result {
 
     use tracing_subscriber::prelude::*;
     let filter = || tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,eframe=warn,egui_glow=warn".into());
-    // STEAMINRUST_LOG_FILE: the log goes to that file too (an app opened
-    // from Finder or the Dock has no console to print to).
-    let file = std::env::var_os("STEAMINRUST_LOG_FILE").and_then(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).ok());
+    // STEAMINRUST_LOG_FILE overrides the default file; otherwise write to
+    // `<logs_dir>/steaminrust.log` so Help -> Open logs folder isn't empty.
+    let log_path = std::env::var_os("STEAMINRUST_LOG_FILE")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            let dir = diagnostics::logs_dir()?;
+            let _ = std::fs::create_dir_all(&dir);
+            Some(dir.join("steaminrust.log"))
+        });
+    let file = log_path.and_then(|p| {
+        let too_big = std::fs::metadata(&p).is_ok_and(|m| m.len() > 5 * 1024 * 1024);
+        std::fs::OpenOptions::new().create(true).write(true).truncate(too_big).append(!too_big).open(p).ok()
+    });
     let reg = tracing_subscriber::registry().with(diagnostics::RingLayer).with(filter());
     match file {
         Some(f) => reg.with(tracing_subscriber::fmt::layer().with_ansi(false).with_writer(std::sync::Mutex::new(f))).init(),
