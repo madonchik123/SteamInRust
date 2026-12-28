@@ -1288,7 +1288,12 @@ impl Profile {
                 self.games_page = 0;
             }
             let filters = if d.mine { GameFilters::default() } else { self.games_filters };
-            let installed = filters.installed.then(|| ctx.local.games.iter().map(|g| g.app_id).collect::<HashSet<_>>());
+            let installed = filters.installed.then(|| {
+                ctx.local.games.iter()
+                    .filter(|g| matches!(g.state, model::InstallState::Installed | model::InstallState::UpdateRequired))
+                    .map(|g| g.app_id)
+                    .collect::<HashSet<_>>()
+            });
             let q = self.games_search.trim().to_lowercase();
             let mut list: Vec<_> = games.iter().filter(|g| {
                 (q.is_empty() || g.name.to_lowercase().contains(&q))

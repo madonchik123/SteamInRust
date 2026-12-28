@@ -11,6 +11,8 @@ use ui::{Theme, icons, widgets as w};
 
 #[path = "settings_client.rs"]
 mod like_client;
+#[path = "settings_search.rs"]
+mod search;
 #[path = "settings_storage.rs"]
 mod storage;
 
@@ -126,7 +128,7 @@ pub struct Settings {
     /// Cached "are we the steam:// handler?" (registry lookups are slow).
     handler: Option<bool>,
     /// The search box above the sections.
-    search: String,
+    search: search::Search,
     /// Privacy asked for, and a change sent to Steam but not back yet.
     privacy_asked: bool,
     privacy_pending: Option<ProfilePrivacy>,
@@ -147,7 +149,7 @@ impl Settings {
             acct: Default::default(),
             flags,
             handler: None,
-            search: String::new(),
+            search: Default::default(),
             privacy_asked: false,
             privacy_pending: None,
             user_themes: None,
@@ -196,6 +198,9 @@ impl Extension for Settings {
 
     fn on_event(&mut self, event: &client::Event, ctx: &mut Ctx) {
         self.acct.family_manager.event(event, ctx);
+        if matches!(event, client::Event::LoggedIn { .. }) {
+            self.storage = Default::default();
+        }
         // Steam refused a privacy change: show what it has again.
         if let client::Event::ProfileSaved { what: model::ProfileSave::Privacy, result } = event {
             if result.is_err() {
@@ -208,6 +213,7 @@ impl Extension for Settings {
         let t = ctx.theme.clone();
         let mut pick = None;
         let mut search = std::mem::take(&mut self.search);
+        let mut hit = None;
         let current = self.section;
         layout(
             ui,
@@ -216,13 +222,14 @@ impl Extension for Settings {
             |_| {},
             |ui| {
                 if t.is_client(ui::theme::Area::Settings) {
-                    pick = client_nav(ui, &t, &mut search, current);
+                    pick = client_nav(ui, &t, &mut search.text, current);
+                    hit = search.results(ui, &t);
                     return;
                 }
                 let width = ui.available_width();
-                w::search(ui, &t, &mut search, t!("Search settings…"), width);
+                w::search(ui, &t, &mut search.text, t!("Search settings…"), width);
                 ui.add_space(t.spacing.sm + 2.0);
-                let q = search.trim().to_lowercase();
+                let q = search.text.trim().to_lowercase();
                 for entry in SECTIONS {
                     match entry {
                         None if q.is_empty() => nav_divider(ui, &t),
@@ -240,6 +247,7 @@ impl Extension for Settings {
                         }
                     }
                 }
+                hit = search.results(ui, &t);
             },
             |ui| {
                 if let Some((_, en, _)) = like_client::SECTIONS.iter().flatten().find(|(s, ..)| *s == current) {
@@ -280,6 +288,16 @@ impl Extension for Settings {
                 }
             },
         );
+        search::clear_target(ui);
+        if let Some((section, label)) = hit {
+            search.text.clear();
+            if let Some(arg) = search::download_target(label) {
+                ctx.navigate("downloads", Some(arg.into()));
+            } else {
+                pick = Some(section);
+                search::target(ui, label);
+            }
+        }
         self.search = search;
         if let Some(s) = pick {
             self.section = s;
@@ -381,6 +399,7 @@ pub(crate) fn nav_divider(ui: &mut Ui, t: &Theme) {
 
 /// A group of settings ("Profile", "Contact Info").
 pub(crate) fn group<R>(ui: &mut Ui, t: &Theme, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    search::reveal(ui, title);
     if t.is_client(ui::theme::Area::Settings) {
         return like_client::group(ui, t, title, add);
     }
@@ -401,6 +420,7 @@ fn label_w(ui: &Ui) -> f32 {
 /// One setting: its name (with an "i" explaining it), its value, then
 /// buttons or notes. `value` and `rest` draw left to right.
 pub(crate) fn row(ui: &mut Ui, t: &Theme, label: &str, tip: &str, value: impl FnOnce(&mut Ui), rest: impl FnOnce(&mut Ui)) {
+    search::reveal(ui, label);
     if t.is_client(ui::theme::Area::Settings) {
         return like_client::row(ui, t, label, tip, None, |ui| {
             value(ui);
@@ -468,6 +488,7 @@ pub(crate) fn row_sized(ui: &mut Ui, t: &Theme, label: &str, tip: &str, wanted: 
 /// A row whose value is text (in `color`) and whose only action is a
 /// button; true when the button is pressed.
 pub(crate) fn text_row(ui: &mut Ui, t: &Theme, label: &str, tip: &str, value: &str, color: egui::Color32, button: Option<&str>) -> bool {
+    search::reveal(ui, label);
     let mut clicked = false;
     if t.is_client(ui::theme::Area::Settings) {
         like_client::row(ui, t, label, tip, Some((value, color)), |ui| {
@@ -508,6 +529,7 @@ pub(crate) fn secondary(ui: &mut Ui, t: &Theme, label: &str) -> bool {
 pub(crate) fn switch_row(ui: &mut Ui, t: &Theme, label: &str, note: &str, value: &mut bool) -> bool {
     let mut changed = false;
     if t.is_client(ui::theme::Area::Settings) {
+        search::reveal(ui, label);
         like_client::row(ui, t, label, note, None, |ui| changed = w::toggle(ui, t, value).changed());
         return changed;
     }

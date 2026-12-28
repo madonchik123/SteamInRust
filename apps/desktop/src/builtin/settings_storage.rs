@@ -24,7 +24,10 @@ pub(super) struct Storage {
 
 impl Storage {
     fn rows<'a>(&self, games: &'a [InstalledGame]) -> Vec<&'a InstalledGame> {
-        let mut rows: Vec<_> = games.iter().filter(|g| self.folder.as_ref().is_none_or(|p| *p == g.library)).collect();
+        let mut rows: Vec<_> = games.iter()
+            .filter(|g| matches!(g.state, model::InstallState::Installed | model::InstallState::UpdateRequired))
+            .filter(|g| self.folder.as_ref().is_none_or(|p| *p == g.library))
+            .collect();
         // Unknown dates belong at the end in either direction.
         match self.order {
             Order::Largest => rows.sort_by_key(|g| std::cmp::Reverse(g.size_on_disk)),
@@ -50,11 +53,12 @@ impl Storage {
             self.folder = None;
             self.selected.clear();
         }
-        if local.games.is_empty() {
-            self.selected.clear();
-            return;
-        }
         super::group(ui, t, t!("Installed games"), |ui| {
+            if local.games.is_empty() {
+                self.selected.clear();
+                ui.label(w::body_m(t, t!("No installed games"), t.text_dim));
+                return;
+            }
             let mut folders = vec![(None, t!("All library folders").to_string())];
             folders.extend(local.libraries.iter().map(|p| (Some(p.clone()), p.display().to_string())));
             let width = ui.available_width();
@@ -119,7 +123,7 @@ impl Storage {
                 }
                 if !ids.is_empty() {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(w::body_m(t, t!("Selected: {n} games · {size}", n = ids.len(), size = ui::bytes(bytes)), t.text));
+                        ui.label(w::body_m(t, t!("{n} selected · {size}", n = ids.len(), size = ui::bytes(bytes)), t.text));
                         if w::button(ui, t, None, t!("Move selected…"), w::Kind::Primary, w::Size::Sm).clicked() {
                             super::super::library::game_move::request_open(ids);
                             self.selected.clear();
@@ -152,6 +156,15 @@ mod tests {
         let view = Storage { folder: Some("ssd".into()), selected: [1, 2, 3, 42].into(), ..Default::default() };
         assert_eq!(view.selection(&view.rows(&games)), (vec![1, 3], 16));
         assert_eq!(view.selection(&[]), (vec![], 0));
+    }
+
+    #[test]
+    fn partial_downloads_are_not_offered_for_moves() {
+        let mut games = [game(1, "ssd", 9, None), game(2, "ssd", 5, None)];
+        games[0].state = model::InstallState::Downloading;
+        games[1].state = model::InstallState::UpdateRequired;
+        let view = Storage { selected: [1, 2].into(), ..Default::default() };
+        assert_eq!(view.selection(&view.rows(&games)), (vec![2], 5));
     }
 
     #[test]
