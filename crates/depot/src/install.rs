@@ -57,8 +57,10 @@ pub struct Progress {
     /// Bytes actually written to disk (not files found already complete),
     /// for an honest disk speed.
     pub written: AtomicU64,
-    /// KB/s, 0 = unlimited.
+    /// KB/s, 0 = unlimited. Use set_limit_kbps to change a running transfer.
     pub limit_kbps: AtomicU64,
+    next_chunk: std::sync::Mutex<Option<Instant>>,
+    limit_changed: tokio::sync::Notify,
     /// Parallel chunk downloads.
     pub concurrency: AtomicU32,
     pub phase: std::sync::Mutex<Phase>,
@@ -78,6 +80,27 @@ pub enum Phase {
 }
 
 impl Progress {
+    /// A speed change starts a fresh budget. Already received bytes must not
+    /// turn into a long wait when the player lowers the limit mid-download.
+    pub fn set_limit_kbps(&self, limit: u64) {
+        let mut next = self.next_chunk.lock().unwrap();
+        if self.limit_kbps.swap(limit, Ordering::Relaxed) != limit {
+            *next = None;
+            self.limit_changed.notify_waiters();
+        }
+    }
+
+    fn chunk_deadline(&self, bytes: u64, now: Instant) -> Option<Instant> {
+        let mut next = self.next_chunk.lock().unwrap();
+        let limit = self.limit_kbps.load(Ordering::Relaxed);
+        if limit == 0 {
+            return None;
+        }
+        let cost = Duration::from_secs_f64(bytes as f64 / (limit as f64 * 1024.0));
+        *next = Some(next.unwrap_or(now).max(now) + cost);
+        *next
+    }
+
     pub fn set_phase(&self, p: Phase) {
         *self.phase.lock().unwrap() = p;
     }
@@ -620,7 +643,6 @@ pub async fn update(cdn: Arc<Cdn>, dir: &Path, jobs: Vec<DepotJob>, how: Patchin
 
     progress.set_phase(Phase::Downloading);
     let reused = Arc::new(AtomicU64::new(0));
-    let started = Instant::now();
     let concurrency = progress.concurrency.load(Ordering::Relaxed).clamp(1, 64) as usize;
     let cpu = Arc::new(Semaphore::new(unpack_threads(std::thread::available_parallelism().map_or(1, |n| n.get()))));
     // Twice as many chunks under way as connections: the connections stay
@@ -685,7 +707,7 @@ pub async fn update(cdn: Arc<Cdn>, dir: &Path, jobs: Vec<DepotJob>, how: Patchin
                         progress.download_total.fetch_add(w.chunk.compressed as u64, Ordering::Relaxed);
                     }
                     loop {
-                        match download(&cdn, &w, &progress, started, &net, &cpu, &ended).await {
+                        match download(&cdn, &w, &progress, &net, &cpu, &ended).await {
                             Ok(d) => break d,
                             // Paused meanwhile (the connection dropped, say):
                             // try again once the download resumes.
@@ -994,7 +1016,7 @@ async fn blocking<T: Send + 'static>(slots: &Arc<Semaphore>, work: impl FnOnce()
     run.await.map_err(|e| if e.is_panic() { std::panic::resume_unwind(e.into_panic()) } else { Error::Cancelled })
 }
 
-async fn download(cdn: &Cdn, w: &Work, progress: &Progress, started: Instant, net: &Semaphore, cpu: &Arc<Semaphore>, ended: &Semaphore) -> Result<Vec<u8>> {
+async fn download(cdn: &Cdn, w: &Work, progress: &Progress, net: &Semaphore, cpu: &Arc<Semaphore>, ended: &Semaphore) -> Result<Vec<u8>> {
     let mut last = None;
     for _ in 0..3 {
         let fetch = async {
@@ -1007,8 +1029,10 @@ async fn download(cdn: &Cdn, w: &Work, progress: &Progress, started: Instant, ne
         let unpacked = on_cpu(cpu, move || chunk::decode(&raw, &key).map(|data| chunk::verify(&data, &sha).then_some(data))).await?;
         match unpacked {
             Ok(Some(data)) => {
-                let total = progress.downloaded.fetch_add(len, Ordering::Relaxed) + len;
-                until_ended(ended, throttle(progress, total, started)).await;
+                progress.downloaded.fetch_add(len, Ordering::Relaxed);
+                if progress.limit_kbps.load(Ordering::Relaxed) != 0 {
+                    until_ended(ended, throttle(progress, len)).await;
+                }
                 return Ok(data);
             }
             Ok(None) => last = Some(Error::Format(format!("chunk {} failed verification", chunk::hex(&w.chunk.sha)))),
@@ -1045,16 +1069,48 @@ async fn wait_while_paused(progress: &Progress) -> Result<()> {
     }
 }
 
-/// Keep the average rate under the user's limit.
-async fn throttle(progress: &Progress, total: u64, started: Instant) {
-    let limit = progress.limit_kbps.load(Ordering::Relaxed);
-    if limit == 0 {
-        return;
+/// Parallel downloads share a single schedule. Subscribe before reserving
+/// a slot so a change can't be missed between calculating and waiting.
+async fn throttle(progress: &Progress, bytes: u64) {
+    let changed = progress.limit_changed.notified();
+    if let Some(deadline) = progress.chunk_deadline(bytes, Instant::now()) {
+        tokio::select! {
+            _ = tokio::time::sleep_until(deadline.into()) => {}
+            _ = changed => {}
+        }
     }
-    let should_take = Duration::from_secs_f64(total as f64 / (limit as f64 * 1024.0));
-    let took = started.elapsed();
-    if should_take > took {
-        tokio::time::sleep(should_take - took).await;
+}
+
+#[cfg(test)]
+mod bandwidth_tests {
+    use super::*;
+
+    #[test]
+    fn chunks_share_the_budget_only_until_the_rate_changes() {
+        let p = Progress::default();
+        let now = Instant::now();
+        p.downloaded.store(20_000_000_000, Ordering::Relaxed);
+        assert_eq!(p.chunk_deadline(1024, now), None);
+        p.set_limit_kbps(1024);
+        assert_eq!(p.chunk_deadline(1024 * 1024, now), Some(now + Duration::from_secs(1)));
+        p.set_limit_kbps(1024);
+        assert_eq!(p.chunk_deadline(1024 * 1024, now), Some(now + Duration::from_secs(2)));
+        p.set_limit_kbps(512);
+        assert_eq!(p.chunk_deadline(512 * 1024, now), Some(now + Duration::from_secs(1)));
+        p.set_limit_kbps(0);
+        assert_eq!(p.chunk_deadline(1024, now), None);
+    }
+
+    #[tokio::test]
+    async fn restoring_the_limit_releases_waiting_chunks() {
+        let p = Progress::default();
+        p.set_limit_kbps(256);
+        let wait = throttle(&p, 16 * 1024 * 1024);
+        tokio::pin!(wait);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(wait.as_mut().poll(&mut cx).is_pending());
+        p.set_limit_kbps(0);
+        assert!(wait.as_mut().poll(&mut cx).is_ready());
     }
 }
 

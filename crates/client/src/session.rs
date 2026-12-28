@@ -1356,7 +1356,7 @@ async fn online(
                     st.limit_kbps = limit_kbps;
                     st.concurrency = concurrency.clamp(1, 64);
                     if let Some((_, p)) = &st.active {
-                        p.limit_kbps.store(limit_kbps, std::sync::atomic::Ordering::Relaxed);
+                        p.set_limit_kbps(limit_kbps);
                     }
                 }
                 Some(Command::UpdateInPlace { on, journal }) => st.patching = depot::Patching { in_place: on, journal, ..Default::default() },
@@ -2456,7 +2456,7 @@ impl Online {
         self.active_req = Some(req.clone());
         let dest = req.library.join("steamapps").join("common").join(if app.install_dir.is_empty() { &app.name } else { &app.install_dir });
         let progress = std::sync::Arc::new(depot::Progress::default());
-        progress.limit_kbps.store(self.limit_kbps, std::sync::atomic::Ordering::Relaxed);
+        progress.set_limit_kbps(self.limit_kbps);
         progress.concurrency.store(self.concurrency, std::sync::atomic::Ordering::Relaxed);
         self.active = Some((app_id, progress.clone()));
         let owned: std::collections::HashSet<AppId> = self.apps.keys().copied().collect();
