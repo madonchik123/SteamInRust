@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.30.0](https://github.com/madonchik123/SteamInRust/compare/v0.29.1...v0.30.0) (2026-12-30)
+
+
+### New
+
+* "Check for updates" in the logo menu checks right away and shows the release notes ([#350](https://github.com/madonchik123/SteamInRust/issues/350)) ([1c6b338](https://github.com/madonchik123/SteamInRust/commit/1c6b338d61f570964509cff44788302a6ec822fe))
+* Steam Family preferred copy selector ([#322](https://github.com/madonchik123/SteamInRust/issues/322)) and overlay/link routing ([#323](https://github.com/madonchik123/SteamInRust/issues/323)) ([#349](https://github.com/madonchik123/SteamInRust/issues/349)) ([6314662](https://github.com/madonchik123/SteamInRust/commit/63146629f0fda04ac6d95f6d4aca1132a690d4ef))
+
+
+### Fixes
+
+* pictures in store descriptions show where the developer put them, and middle-click scrolling stops at the page's ends ([#352](https://github.com/madonchik123/SteamInRust/issues/352)) ([7b1f83c](https://github.com/madonchik123/SteamInRust/commit/7b1f83c6220265d8b32f39ec2ccb282156f015d4))
+
+
+### Faster
+
+* speed up downloads and disk writes via cached handles and CDN striping ([#355](https://github.com/madonchik123/SteamInRust/issues/355)) ([#356](https://github.com/madonchik123/SteamInRust/issues/356)) ([e22debf](https://github.com/madonchik123/SteamInRust/commit/e22debfca22c7e79bc4776be54b5908a315de2f2))
+
 ## [0.29.1](https://github.com/madonchik123/SteamInRust/compare/v0.29.0...v0.29.1) (2026-12-30)
 
 
