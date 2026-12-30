@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.29.1](https://github.com/madonchik123/SteamInRust/compare/v0.29.0...v0.29.1) (2026-12-30)
+
+
+### Fixes
+
+* installed benchmarks, betas and demos show their covers ([#348](https://github.com/madonchik123/SteamInRust/issues/348)) ([2c5e8c8](https://github.com/madonchik123/SteamInRust/commit/2c5e8c8f591aadeeb3731d65afad65ea4f561a5a))
+* moving between header sections no longer leaves the old menu open ([#340](https://github.com/madonchik123/SteamInRust/issues/340)) ([62cc3e3](https://github.com/madonchik123/SteamInRust/commit/62cc3e31e87523d6257f2d8cea8c32a0f957e936))
+* pictures and clips in store descriptions show again ([#336](https://github.com/madonchik123/SteamInRust/issues/336)) ([4cab020](https://github.com/madonchik123/SteamInRust/commit/4cab02068bb723f1c51c5b0bbbb2e9c1f3a59659))
+* removing an account cancels its sign-in at Steam, and errors no longer show tokens ([#339](https://github.com/madonchik123/SteamInRust/issues/339)) ([124f986](https://github.com/madonchik123/SteamInRust/commit/124f986ce55067a2e9b8219d0ed1748b087b103f))
+* resolve issues [#304](https://github.com/madonchik123/SteamInRust/issues/304), [#333](https://github.com/madonchik123/SteamInRust/issues/333), [#335](https://github.com/madonchik123/SteamInRust/issues/335), [#338](https://github.com/madonchik123/SteamInRust/issues/338), [#341](https://github.com/madonchik123/SteamInRust/issues/341), [#342](https://github.com/madonchik123/SteamInRust/issues/342), and [#343](https://github.com/madonchik123/SteamInRust/issues/343) ([#347](https://github.com/madonchik123/SteamInRust/issues/347)) ([5b17963](https://github.com/madonchik123/SteamInRust/commit/5b1796341059efbf883adcd7057d69e20a238763))
+* skip unowned auto-updates and clarify missing-library errors ([#346](https://github.com/madonchik123/SteamInRust/issues/346)) ([76d3351](https://github.com/madonchik123/SteamInRust/commit/76d335147178c7277a8fe27cfce6b97a0ee96313))
+
 ## [0.29.0](https://github.com/madonchik123/SteamInRust/compare/v0.28.1...v0.29.0) (2026-12-28)
 
 
