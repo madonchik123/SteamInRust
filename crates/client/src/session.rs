@@ -618,7 +618,7 @@ async fn online(
         verifying: HashMap::new(),
         active: None,
         limit_kbps: 0,
-        concurrency: 16,
+        concurrency: 32,
         patching: depot::Patching { in_place: true, journal: true, ..Default::default() },
         update_hours: None,
         refresh_token: account.refresh_token.clone(),

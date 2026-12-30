@@ -21,7 +21,9 @@ use futures_util::StreamExt;
 use sha1::{Digest, Sha1};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
+#[cfg(not(any(windows, unix)))]
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -127,7 +129,7 @@ pub struct Report {
 }
 
 /// How often finished chunks are noted in the resume record.
-const SAVE_EVERY: Duration = Duration::from_secs(2);
+const SAVE_EVERY: Duration = Duration::from_secs(10);
 
 /// One unit of work: produce `chunk` for `file` (download or copy).
 struct Work {
@@ -670,7 +672,15 @@ pub async fn update(cdn: Arc<Cdn>, dir: &Path, jobs: Vec<DepotJob>, how: Patchin
         m.is_some()
     });
     let sources: Arc<Vec<PathBuf>> = Arc::new(sources.into_iter().map(|(path, _)| path).collect());
-    let writer = Arc::new(Writer { files, remaining, progress: progress.clone(), checkpoint: checkpoint.clone(), hold });
+    let handle_count = files.len();
+    let writer = Arc::new(Writer {
+        files,
+        remaining,
+        handles: std::sync::Mutex::new((0..handle_count).map(|_| None).collect()),
+        progress: progress.clone(),
+        checkpoint: checkpoint.clone(),
+        hold,
+    });
     let mut result: Result<()> = Ok(());
     match copy_moved(moved, &moves, &sources, &writer, &disk, &reused).await {
         Ok(lost) => work.extend(lost),
@@ -735,6 +745,7 @@ pub async fn update(cdn: Arc<Cdn>, dir: &Path, jobs: Vec<DepotJob>, how: Patchin
         // Writes already handed to the disk finish first: nothing may touch
         // these files once this returns.
         let _ = disk.acquire_many(under_way as u32).await;
+        writer.drop_all_handles();
         // Keep what made it to disk for the next attempt (a cancelled
         // download is cleaned up by the caller instead).
         if !matches!(e, Error::Cancelled) || writer.hold {
@@ -851,6 +862,9 @@ struct Writer {
     files: Vec<Planned>,
     /// Chunks still to write, per file.
     remaining: Vec<AtomicUsize>,
+    /// Open write handles cached per active file (avoids per-chunk open/close
+    /// and symlink checks on Windows/macOS/Linux, #355).
+    handles: std::sync::Mutex<Vec<Option<Arc<fs::File>>>>,
     progress: Arc<Progress>,
     checkpoint: Arc<Checkpoint>,
     /// Make them final all together at the end, not one by one.
@@ -858,15 +872,46 @@ struct Writer {
 }
 
 impl Writer {
+    fn open_handle(&self, file_idx: usize) -> Result<Arc<fs::File>> {
+        {
+            let guard = self.handles.lock().unwrap();
+            if let Some(h) = &guard[file_idx] {
+                return Ok(h.clone());
+            }
+        }
+        let target = self.files[file_idx].target();
+        ensure_not_symlink(&target)?;
+        let f = Arc::new(OpenOptions::new().write(true).open(&target)?);
+        let mut guard = self.handles.lock().unwrap();
+        if let Some(existing) = &guard[file_idx] {
+            return Ok(existing.clone());
+        }
+        guard[file_idx] = Some(f.clone());
+        Ok(f)
+    }
+
+    fn drop_handle(&self, file_idx: usize) {
+        self.handles.lock().unwrap()[file_idx] = None;
+    }
+
+    fn drop_all_handles(&self) {
+        for slot in self.handles.lock().unwrap().iter_mut() {
+            *slot = None;
+        }
+    }
+
     /// The write and its notes go together: a chunk that reached the disk is
     /// noted even if another one fails meanwhile.
     fn put(&self, w: &Work, data: &[u8]) -> Result<()> {
         let f = &self.files[w.file];
-        write_at(&f.target(), w.chunk.offset, data)?;
+        let handle = self.open_handle(w.file)?;
+        write_at_handle(&handle, w.chunk.offset, data)?;
+        drop(handle);
         self.checkpoint.wrote(w.file, w.index);
         self.progress.disk_done.fetch_add(data.len() as u64, Ordering::Relaxed);
         self.progress.written.fetch_add(data.len() as u64, Ordering::Relaxed);
         if self.remaining[w.file].fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.drop_handle(w.file);
             if !self.hold {
                 f.finish()?;
                 self.checkpoint.finished(w.file);
@@ -879,6 +924,7 @@ impl Writer {
     /// Every chunk of every file is written: complete the update. Without the
     /// journal it can only go forward, so that goes once all is on the disk.
     fn finish_all(&self, dir: &Path) -> Result<()> {
+        self.drop_all_handles();
         for f in self.files.iter().filter(|f| f.in_place) {
             OpenOptions::new().write(true).open(&f.path)?.sync_all()?;
         }
@@ -1126,19 +1172,42 @@ fn read_range(path: &Path, offset: u64, len: usize) -> Option<Vec<u8>> {
     Some(buf)
 }
 
-fn write_at(path: &Path, offset: u64, data: &[u8]) -> Result<()> {
-    ensure_not_symlink(path)?;
-    let mut options = OpenOptions::new();
-    options.write(true);
-    // Straight to the disk: what Windows would keep in memory has to be
-    // flushed for the resume record, and every write to that file waits for
-    // the flush (over a second each time, in a big file).
+/// Write `data` at `offset` on an already-open file handle using OS-buffered
+/// positioned writes (no per-chunk open/close or `FILE_FLAG_WRITE_THROUGH`, #355).
+fn write_at_handle(file: &fs::File, mut offset: u64, mut data: &[u8]) -> Result<()> {
     #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, windows_sys::Win32::Storage::FileSystem::FILE_FLAG_WRITE_THROUGH);
-    let mut f = options.open(path)?;
-    f.seek(SeekFrom::Start(offset))?;
-    f.write_all(data)?;
-    Ok(())
+    {
+        use std::os::windows::fs::FileExt;
+        while !data.is_empty() {
+            let n = file.seek_write(data, offset)?;
+            if n == 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into());
+            }
+            data = &data[n..];
+            offset += n as u64;
+        }
+        Ok(())
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileExt;
+        while !data.is_empty() {
+            let n = file.write_at(data, offset)?;
+            if n == 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into());
+            }
+            data = &data[n..];
+            offset += n as u64;
+        }
+        Ok(())
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let mut f = file;
+        f.seek(SeekFrom::Start(offset))?;
+        f.write_all(data)?;
+        Ok(())
+    }
 }
 
 /// What Windows doesn't need: links inside the game (macOS app bundles are

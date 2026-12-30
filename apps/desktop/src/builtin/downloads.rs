@@ -47,7 +47,7 @@ impl Default for DownloadSettings {
             schedule_from: 1,
             schedule_to: 7,
             show_bits: false,
-            connections: 16,
+            connections: 32,
             in_place_patching: true,
             update_journal: true,
             dismissed_updates: BTreeSet::new(),

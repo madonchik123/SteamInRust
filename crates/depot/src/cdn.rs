@@ -3,6 +3,7 @@
 
 use crate::{Error, Result};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
@@ -19,6 +20,8 @@ pub struct Cdn {
     servers: Mutex<Vec<(Server, f64)>>,
     /// The server the player picked, used before the others.
     picked: Option<String>,
+    /// Round-robin counter so chunk requests stripe across the top healthy servers.
+    next: AtomicUsize,
 }
 
 pub fn valid_host(host: &str) -> bool {
@@ -33,7 +36,7 @@ impl Cdn {
         let http = reqwest::Client::builder()
             .user_agent("Valve/Steam HTTP Client 1.0")
             .timeout(Duration::from_secs(60))
-            .pool_max_idle_per_host(32)
+            .pool_max_idle_per_host(64)
             .https_only(true)
             .http1_only()
             .build()
@@ -44,7 +47,7 @@ impl Cdn {
             .map(|s| (s, 0.0))
             .collect();
         s.sort_by(|a, b| a.0.load.total_cmp(&b.0.load));
-        Self { http, servers: Mutex::new(s), picked: None }
+        Self { http, servers: Mutex::new(s), picked: None, next: AtomicUsize::new(0) }
     }
 
     /// Use `host`, the server the player picked, before the others (they stay
@@ -63,19 +66,21 @@ impl Cdn {
         self.servers.lock().unwrap().len()
     }
 
-    /// Measure each server with a tiny request and put the fastest first
-    /// (after the one the player picked).
-    /// (Steam just takes the directory's order; this is noticeably quicker.)
+    /// Measure each server in parallel with a tiny request and put the fastest
+    /// first (after the one the player picked).
     pub async fn rank(&self) {
-        let list: Vec<Server> = self.servers.lock().unwrap().iter().map(|s| s.0.clone()).collect();
-        let mut timed = Vec::new();
-        for s in list.into_iter().take(8) {
-            let url = format!("https://{}/", s.host);
-            let start = Instant::now();
-            let ok = tokio::time::timeout(Duration::from_secs(3), self.http.head(&url).send()).await.is_ok();
-            let ms = if ok { start.elapsed().as_secs_f64() * 1000.0 } else { 10_000.0 };
-            timed.push((s, ms));
-        }
+        let list: Vec<Server> = self.servers.lock().unwrap().iter().take(8).map(|s| s.0.clone()).collect();
+        let probes = list.into_iter().map(|s| {
+            let http = self.http.clone();
+            async move {
+                let url = format!("https://{}/", s.host);
+                let start = Instant::now();
+                let ok = tokio::time::timeout(Duration::from_secs(3), http.head(&url).send()).await.is_ok();
+                let ms = if ok { start.elapsed().as_secs_f64() * 1000.0 } else { 10_000.0 };
+                (s, ms)
+            }
+        });
+        let mut timed = futures_util::future::join_all(probes).await;
         if !timed.is_empty() {
             let others = |s: &Server| self.picked.as_ref() != Some(&s.host);
             timed.sort_by(|a, b| others(&a.0).cmp(&others(&b.0)).then(a.1.total_cmp(&b.1)));
@@ -92,7 +97,18 @@ impl Cdn {
         if servers.is_empty() {
             return Err(Error::NoServers);
         }
-        Ok(servers[attempt % servers.len().min(4)].0.clone())
+        // Keep a player-picked server first on the initial try; otherwise stripe
+        // across up to the top 4 healthy servers (#355).
+        if self.picked.is_some() && attempt == 0 {
+            return Ok(servers[0].0.clone());
+        }
+        let pool = servers.len().min(4);
+        let idx = if attempt == 0 {
+            self.next.fetch_add(1, Ordering::Relaxed) % pool
+        } else {
+            attempt % pool
+        };
+        Ok(servers[idx].0.clone())
     }
 
     fn demote(&self, host: &str) {
@@ -169,5 +185,16 @@ mod tests {
         assert_eq!(c.server_count(), 2);
         c.rank().await;
         assert_eq!(c.pick(0).unwrap().host, host);
+    }
+
+    #[test]
+    fn stripes_requests_across_top_servers() {
+        let srv = |n: u8| Server { host: format!("cache{n}.steamcontent.com"), https: true, load: n as f32 };
+        let c = Cdn::new(vec![srv(1), srv(2), srv(3), srv(4), srv(5)]);
+        let first_four: Vec<String> = (0..4).map(|_| c.pick(0).unwrap().host).collect();
+        assert_eq!(
+            first_four,
+            vec!["cache1.steamcontent.com", "cache2.steamcontent.com", "cache3.steamcontent.com", "cache4.steamcontent.com"]
+        );
     }
 }
