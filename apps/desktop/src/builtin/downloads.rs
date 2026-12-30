@@ -381,8 +381,15 @@ impl Downloads {
                 rows.push(Row { id, name: name(id), kind: Kind::Queued { set_aside: state.set_aside.get(&id).copied().filter(|f| *f > 0.0) } });
             }
         }
-        // Games waiting for an update.
-        let mut updates: Vec<&model::InstalledGame> = installed.iter().filter(|g| matches!(g.state, InstallState::UpdateRequired | InstallState::Downloading) && !rows.iter().any(|r| r.id == g.app_id)).collect();
+        // Games waiting for an update (only ones this account owns once the
+        // library has loaded: another account's or Steam Family copy can't
+        // be updated here).
+        let mut updates: Vec<&model::InstalledGame> = installed
+            .iter()
+            .filter(|g| matches!(g.state, InstallState::UpdateRequired | InstallState::Downloading))
+            .filter(|g| state.apps.as_ref().is_none_or(|apps| apps.contains_key(&g.app_id)))
+            .filter(|g| !rows.iter().any(|r| r.id == g.app_id))
+            .collect();
         updates.sort_by_key(|g| g.name.to_lowercase());
         rows.extend(updates.iter().map(|g| Row { id: g.app_id, name: g.name.clone(), kind: Kind::Update { size: g.size_on_disk } }));
         let before = rows.len();

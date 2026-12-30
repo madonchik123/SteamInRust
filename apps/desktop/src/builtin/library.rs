@@ -1275,14 +1275,18 @@ impl Library {
     /// off (globally, or "only when I launch it" for the game).
     fn auto_update(&mut self, ctx: &mut Ctx) {
         let on = self.flags.as_ref().is_some_and(|f| f.lock().unwrap().auto_updates);
-        if !on || ctx.state.apps.is_none() {
+        if !on {
             return;
         }
+        let Some(apps) = ctx.state.apps.as_ref() else { return };
         let due: Vec<(AppId, std::path::PathBuf)> = ctx
             .local
             .games
             .iter()
             .filter(|g| g.state == model::InstallState::UpdateRequired)
+            // Only games this account owns can be updated: an installed copy
+            // from another account or Steam Family isn't ours to download.
+            .filter(|g| apps.contains_key(&g.app_id))
             .filter(|g| self.games.get(&g.app_id).is_none_or(|s| s.auto_update != 1))
             .filter(|g| !ctx.state.downloads.contains_key(&g.app_id) && !ctx.state.download_queue.contains(&g.app_id))
             .filter(|g| self.auto_queued.insert(g.app_id))
@@ -2046,7 +2050,9 @@ impl Library {
     /// game's manifest from disk.)
     fn needs_update(&mut self, ctx: &Ctx, g: &InstalledGame) -> bool {
         if g.state == model::InstallState::UpdateRequired {
-            return true;
+            // An installed copy this account doesn't own (another account's
+            // or a Steam Family game) can't be downloaded or updated here.
+            return ctx.state.apps.as_ref().is_none_or(|apps| apps.contains_key(&g.app_id));
         }
         let now = std::time::Instant::now();
         let stale = self.builds.get(&g.app_id).is_none_or(|(t, _, _)| now.duration_since(*t).as_secs() > 10);

@@ -2493,19 +2493,34 @@ impl Online {
     fn pump(&mut self, sink: &Sink, done: &mpsc::UnboundedSender<(AppId, Result<String, String>)>) {
         // The queue is reported after the next game leaves it, so the one
         // that's downloading isn't also listed as "queued".
-        if self.active.is_some() || self.link != Link::Online || !self.apps_fresh {
+        let (req, app) = loop {
+            if self.active.is_some() || self.link != Link::Online || !self.apps_fresh {
+                sink(Event::DownloadQueue(self.queue.iter().map(|q| q.app_id).collect()));
+                return;
+            }
+            let in_hours = self.in_update_hours();
+            let next = crate::download::take_next(&mut self.queue, in_hours);
             sink(Event::DownloadQueue(self.queue.iter().map(|q| q.app_id).collect()));
-            return;
-        }
-        let in_hours = self.in_update_hours();
-        let next = crate::download::take_next(&mut self.queue, in_hours);
-        sink(Event::DownloadQueue(self.queue.iter().map(|q| q.app_id).collect()));
-        let Some(req) = next else { return };
-        let app_id = req.app_id;
-        let Some(app) = self.apps.get(&app_id).cloned() else {
-            let _ = done.send((app_id, Err("Your library is still loading. Try again in a moment.".into())));
-            return;
+            let Some(req) = next else { return };
+            let app_id = req.app_id;
+            match self.apps.get(&app_id).cloned() {
+                Some(app) => break (req, app),
+                None => {
+                    // The fresh library is in place, so this isn't a loading
+                    // race: the account doesn't own the app (another account's
+                    // or a Steam Family game installed on this PC, say). An
+                    // automatic update is just skipped; a request the player
+                    // made says so. Carry on with the next queued game.
+                    if req.auto {
+                        tracing::debug!("skipping automatic update of {app_id}: not in this account's library");
+                    } else {
+                        let _ = done.send((app_id, Err("This game isn't in your library any more.".into())));
+                    }
+                    self.save_downloads();
+                }
+            }
         };
+        let app_id = req.app_id;
         self.active_req = Some(req.clone());
         let dest = req.library.join("steamapps").join("common").join(if app.install_dir.is_empty() { &app.name } else { &app.install_dir });
         let progress = std::sync::Arc::new(depot::Progress::default());
@@ -3402,7 +3417,8 @@ async fn reload_achievements(conn: Connection, me: SteamId, app_id: AppId, langu
             return Ok(());
         }
         let Some(app) = self.apps.get(&app_id) else {
-            sink(Event::Error("Library is still loading, try again in a moment".into()));
+            let msg = if self.apps_fresh { "This game isn't in your library any more." } else { "Library is still loading, try again in a moment" };
+            sink(Event::Error(msg.into()));
             return Ok(());
         };
         if shared_copy_in_use(self.me, app_id, &self.family_shared, &self.family_running) {
