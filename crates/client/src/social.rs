@@ -443,11 +443,15 @@ pub fn parse_groups(xml: &str) -> Vec<model::ProfileGroup> {
         let raw = raw.trim().trim_start_matches("<![CDATA[").trim_end_matches("]]>");
         clean(raw)
     };
-    xml.split("<group")
-        .skip(1)
-        .filter(|g| g.starts_with(' ') || g.starts_with('>') || g.starts_with('\n') || g.starts_with('\r'))
-        .filter_map(|g| {
+    xml.split("</group>")
+        .filter_map(|chunk| {
+            let start = chunk.match_indices("<group").find_map(|(i, _)| {
+                let next = chunk[i + 6..].chars().next()?;
+                matches!(next, ' ' | '>' | '\n' | '\r' | '\t').then_some(i + 6)
+            })?;
+            let g = &chunk[start..];
             let id = field(g, "groupID64").parse().ok()?;
+            let open_tag = g.split('>').next().unwrap_or("");
             Some(model::ProfileGroup {
                 id,
                 name: field(g, "groupName"),
@@ -456,7 +460,7 @@ pub fn parse_groups(xml: &str) -> Vec<model::ProfileGroup> {
                 avatar: field(g, "avatarMedium"),
                 members: field(g, "memberCount").chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0),
                 online: field(g, "membersOnline").chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0),
-                primary: g.contains("isPrimary=\"1\""),
+                primary: open_tag.contains("isPrimary=\"1\""),
             })
         })
         .collect()
