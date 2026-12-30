@@ -1310,6 +1310,17 @@ async fn online(
                         }
                     });
                 }
+                Some(Command::SetPreferredLender { family, app_id, lender, language }) => {
+                    let (conn, sink, me, ftx) = (st.conn.clone(), sink.clone(), st.me, family_tx.clone());
+                    tokio::spawn(async move {
+                        if let Err(e) = crate::account::set_preferred_lender(&conn, family, app_id, lender).await {
+                            sink(Event::Error(format!("Couldn't switch Steam Family copy: {e}")));
+                        }
+                        if let Some(map) = load_family(&conn, me, &language, &sink).await {
+                            let _ = ftx.send(map);
+                        }
+                    });
+                }
                 Some(Command::LoadPurchases { language, cursor }) => st.with_web(sink, move |web, sink| async move {
                     let more = cursor.is_some();
                     let result = match web {
@@ -2204,6 +2215,18 @@ impl Online {
                             tracing::info!("friend {id} is in lobby {} of app {:?}", lobby.unwrap_or(0), entry.game_app_id);
                         }
                         entry.lobby = lobby;
+                        // Mirror our own lobby/connect info for OfficialSteam games (e.g. CS2)
+                        // so SteamInRust's overlay can offer lobby/connect invites (#323).
+                        if id == self.me {
+                            if let Some(app) = entry.game_app_id.filter(|a| self.official.contains_key(a)) {
+                                if let Some(l) = lobby {
+                                    sink(Event::GameLobby { app_id: app, lobby: Some(l) });
+                                }
+                                if let Some(c) = &entry.connect {
+                                    sink(Event::GameConnect { app_id: app, connect: Some(c.clone()) });
+                                }
+                            }
+                        }
                         entry.broadcasting = f.broadcast_id.is_some_and(|b| b != 0);
                         self.friend_rich.insert(id, f.rich_presence.iter().map(|kv| (kv.key().to_string(), kv.value().to_string())).collect());
                     }

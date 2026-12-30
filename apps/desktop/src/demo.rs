@@ -474,7 +474,7 @@ fn demo_family() -> model::FamilyStatus {
         };
     }
     let member = |steam_id, role, days_ago: u64, cooldown_days: u32| FamilyMember { steam_id, role, joined: now - days_ago * 86_400, cooldown: cooldown_days * 86_400 };
-    let game = |app_id, name: &str, owners: Vec<u64>| SharedApp { app_id, name: name.into(), owners, excluded: false };
+    let game = |app_id, name: &str, owners: Vec<u64>| SharedApp { app_id, name: name.into(), owners, excluded: false, preferred_lender: None };
     FamilyStatus {
         role: R::Adult,
         family: Some(Family {

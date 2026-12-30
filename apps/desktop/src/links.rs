@@ -66,7 +66,8 @@ pub fn open_youtube(id: &str) -> bool {
 /// What a `steam://` link asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Link {
-    Run(u32),
+    Run(u32, Option<String>),
+    JoinLobby(u32, u64, u64),
     Install(u32),
     Uninstall(u32),
     Validate(u32),
@@ -78,13 +79,25 @@ pub enum Link {
 pub fn parse(url: &str) -> Option<Link> {
     let rest = url.trim().trim_matches('"');
     let rest = rest.strip_prefix("steam://")?.trim_end_matches('/');
-    let mut parts = rest.split('/');
+    // Preserve optional `//<connect args>` on `steam://run/<id>//<args>` (#323).
+    let (head, extra_args) = match rest.split_once("//") {
+        Some((h, a)) if !a.trim().is_empty() => (h.trim_end_matches('/'), Some(a.trim().to_string())),
+        _ => (rest, None),
+    };
+    let mut parts = head.split('/');
     let verb = parts.next()?.to_lowercase();
     // An app id, or Steam's 64-bit game id (a non-Steam game's has its id
     // in the top half, e.g. what Steam puts in its desktop shortcuts).
     let id = || parts.clone().next().and_then(|p| p.parse::<u64>().ok()).and_then(|n| if n > u64::from(u32::MAX) { Some((n >> 32) as u32) } else { u32::try_from(n).ok() });
     Some(match verb.as_str() {
-        "rungameid" | "run" | "launch" => Link::Run(id()?),
+        "rungameid" | "run" | "launch" => Link::Run(id()?, extra_args),
+        "joinlobby" => {
+            let app = id()?;
+            let _ = parts.next();
+            let lobby = parts.next()?.parse::<u64>().ok()?;
+            let friend = parts.next().and_then(|p| p.parse::<u64>().ok()).unwrap_or(0);
+            Link::JoinLobby(app, lobby, friend)
+        }
         "install" => Link::Install(id()?),
         "uninstall" => Link::Uninstall(id()?),
         "validate" => Link::Validate(id()?),
@@ -721,10 +734,12 @@ mod tests {
 
     #[test]
     fn parses_links() {
-        assert_eq!(parse("steam://rungameid/570"), Some(Link::Run(570)));
+        assert_eq!(parse("steam://rungameid/570"), Some(Link::Run(570, None)));
+        assert_eq!(parse("steam://run/730//+connect 1.2.3.4:27015"), Some(Link::Run(730, Some("+connect 1.2.3.4:27015".into()))));
+        assert_eq!(parse("steam://joinlobby/730/10977524099/76561198000000000"), Some(Link::JoinLobby(730, 10977524099, 76561198000000000)));
         // A non-Steam game's 64-bit game id: its id is the top half.
-        assert_eq!(parse("steam://rungameid/12659522671722102784"), Some(Link::Run(2_947_524_812)));
-        assert_eq!(parse("\"steam://launch/730/\""), Some(Link::Run(730)));
+        assert_eq!(parse("steam://rungameid/12659522671722102784"), Some(Link::Run(2_947_524_812, None)));
+        assert_eq!(parse("\"steam://launch/730/\""), Some(Link::Run(730, None)));
         assert_eq!(parse("steam://install/440"), Some(Link::Install(440)));
         assert_eq!(parse("steam://store/620"), Some(Link::Store(620)));
         assert_eq!(parse("steam://open/downloads"), Some(Link::Page("downloads")));

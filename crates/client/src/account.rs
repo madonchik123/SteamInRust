@@ -84,9 +84,29 @@ pub async fn family(conn: &Connection, me: SteamId, language: &str) -> Result<Fa
             tracing::warn!("family library: {e}");
             Vec::new()
         });
+    let preferred: std::collections::HashMap<model::AppId, SteamId> = conn
+        .call::<_, CFamilyGroupsGetPreferredLendersResponse>(
+            "FamilyGroups.GetPreferredLenders#1",
+            &CFamilyGroupsGetPreferredLendersRequest { family_groupid: Some(id) },
+        )
+        .await
+        .map(|r| preferred_lenders_map(&r))
+        .unwrap_or_else(|e| {
+            tracing::debug!("family preferred lenders: {e}");
+            Default::default()
+        });
     let mut shared: Vec<SharedApp> = shared
         .into_iter()
-        .map(|a| SharedApp { app_id: a.appid(), name: a.name().to_string(), owners: a.owner_steamids.clone(), excluded: a.exclude_reason() != 0 })
+        .map(|a| {
+            let app_id = a.appid();
+            SharedApp {
+                app_id,
+                name: a.name().to_string(),
+                owners: a.owner_steamids.clone(),
+                excluded: a.exclude_reason() != 0,
+                preferred_lender: preferred.get(&app_id).copied(),
+            }
+        })
         .collect();
     shared.sort_by_key(|a| a.name.to_lowercase());
     status.family = Some(Family {
@@ -110,6 +130,36 @@ pub async fn family(conn: &Connection, me: SteamId, language: &str) -> Result<Fa
 
 fn invite_for_you(i: &FamilyGroupPendingInviteForUser) -> FamilyInvite {
     FamilyInvite { family: i.family_groupid(), inviter: i.inviter_steamid(), role: FamilyRole::from_steam(i.role()), invite_id: i.invite_id(), awaiting_confirmation: i.awaiting_2fa() }
+}
+
+/// Map each app ID to its preferred lender SteamID from `GetPreferredLenders`.
+pub fn preferred_lenders_map(resp: &CFamilyGroupsGetPreferredLendersResponse) -> std::collections::HashMap<model::AppId, SteamId> {
+    let mut out = std::collections::HashMap::new();
+    for m in &resp.members {
+        let lender = m.steamid();
+        if lender == 0 {
+            continue;
+        }
+        for &app_id in &m.preferred_appids {
+            out.insert(app_id, lender);
+        }
+    }
+    out
+}
+
+/// Choose which Steam Family member's copy to borrow for `app_id`.
+pub async fn set_preferred_lender(conn: &Connection, family: u64, app_id: model::AppId, lender: SteamId) -> Result<(), String> {
+    conn.call::<_, CFamilyGroupsSetPreferredLenderResponse>(
+        "FamilyGroups.SetPreferredLender#1",
+        &CFamilyGroupsSetPreferredLenderRequest {
+            family_groupid: Some(family),
+            appid: Some(app_id),
+            lender_steamid: Some(lender),
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// The one FamilyGroups call for an action. Kept apart from sending so
@@ -539,5 +589,22 @@ mod family_tests {
         let mut alone = status(FamilyRole::Adult, 2, 0, 0);
         alone.family.as_mut().unwrap().members.truncate(1);
         assert!(!alone.can_remove(ME));
+    }
+
+    #[test]
+    fn maps_preferred_lenders_by_app() {
+        use proto::webui::{CFamilyGroupsGetPreferredLendersResponse, CFamilyGroupsGetPreferredLendersResponseFamilyMember};
+        let resp = CFamilyGroupsGetPreferredLendersResponse {
+            members: vec![
+                CFamilyGroupsGetPreferredLendersResponseFamilyMember { steamid: Some(101), preferred_appids: vec![730, 620] },
+                CFamilyGroupsGetPreferredLendersResponseFamilyMember { steamid: Some(0), preferred_appids: vec![440] },
+                CFamilyGroupsGetPreferredLendersResponseFamilyMember { steamid: Some(202), preferred_appids: vec![570] },
+            ],
+        };
+        let map = super::preferred_lenders_map(&resp);
+        assert_eq!(map.get(&730), Some(&101));
+        assert_eq!(map.get(&620), Some(&101));
+        assert_eq!(map.get(&570), Some(&202));
+        assert!(!map.contains_key(&440));
     }
 }

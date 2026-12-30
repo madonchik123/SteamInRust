@@ -3724,3 +3724,6 @@
 "15 min" = "15 dk"
 "From official Steam: {opts}" = "Resmî Steam'den: {opts}"
 "Import" = "İçe aktar"
+"Preferred copy" = "Tercih edilen kopya"
+"Use this copy" = "Bu kopyayı kullan"
+"Switching to {name}'s copy" = "{name} adlı kişinin kopyasına geçiliyor"

@@ -200,6 +200,33 @@ impl Overlay {
         }
     }
 
+    /// Open a requested dialog inside the overlay (from `Event::GameOverlay`, #323).
+    pub fn open_dialog(&mut self, dialog: &str, target: u64) {
+        let key = dialog.to_ascii_lowercase();
+        if !self.open {
+            self.toggle();
+        }
+        match key.as_str() {
+            "friends" | "players" | "invite" | "invite_connect" => {
+                self.win_mut(Win::Friends).open = true;
+            }
+            "chat" | "user:chat" if target != 0 => {
+                self.chat_with = Some(target);
+                self.win_mut(Win::Chat).open = true;
+            }
+            "achievements" => {
+                self.win_mut(Win::Achievements).open = true;
+            }
+            "community" | "stats" => {
+                self.win_mut(Win::Community).open = true;
+            }
+            "store" => {
+                self.win_mut(Win::Store).open = true;
+            }
+            _ => {}
+        }
+    }
+
     pub fn push_pad_presses(&mut self, presses: Vec<crate::bigpicture::input::Press>) {
         self.pad_mode = true;
         self.pad_queue.extend(presses);

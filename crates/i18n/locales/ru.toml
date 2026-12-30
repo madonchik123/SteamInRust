@@ -3724,3 +3724,6 @@
 "15 min" = "15 мин"
 "From official Steam: {opts}" = "Из официального Steam: {opts}"
 "Import" = "Импортировать"
+"Preferred copy" = "Предпочтительная копия"
+"Use this copy" = "Использовать эту копию"
+"Switching to {name}'s copy" = "Переключение на копию {name}"

@@ -1401,6 +1401,9 @@ pub struct SharedApp {
     pub owners: Vec<SteamId>,
     /// Can't be shared (Steam's exclude reason is not 0).
     pub excluded: bool,
+    /// Which family member's copy you chose to borrow when multiple own it.
+    #[serde(default)]
+    pub preferred_lender: Option<SteamId>,
 }
 
 /// Whether you're in a family, and which.

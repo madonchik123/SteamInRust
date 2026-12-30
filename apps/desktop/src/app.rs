@@ -512,7 +512,7 @@ impl SteamApp {
             friends_window: Default::default(),
             links: crate::links::listen(cc.egui_ctx.clone()),
             launch_popup: None,
-            launch_only: link.as_deref().is_some_and(|l| matches!(crate::links::parse(l), Some(crate::links::Link::Run(_)))),
+            launch_only: link.as_deref().is_some_and(|l| matches!(crate::links::parse(l), Some(crate::links::Link::Run(_, _)))),
             pending_links: link.into_iter().collect(),
             hidden: false,
             launch_question: None,
@@ -733,6 +733,14 @@ impl SteamApp {
                         p.stage = crate::launch_popup::Stage::Running(now);
                     }
                 }
+                Event::GameOverlay { dialog, target, .. } => {
+                    let target_id = target.parse::<u64>().unwrap_or(0);
+                    if dialog == "user:steamid" && target_id != 0 {
+                        actions.push(Action::Navigate { page: "profile".into(), arg: Some(target.clone()) });
+                    } else {
+                        self.overlay.open_dialog(dialog, target_id);
+                    }
+                }
                 Event::GameStopped { .. } => {
                     self.overlay.game_stopped();
                     let fresh = match crate::demo::fake_library_path() {
@@ -900,8 +908,12 @@ impl SteamApp {
                     if let Err(msg) = client::safe_connect_args(&connect) {
                         self.toast(now, i18n::t!("Something went wrong"), i18n::tr_dyn(&msg));
                     } else if self.overlay.game.is_some_and(|(id, _)| id == app_id) {
-                        // A second copy would just fight the first one.
-                        self.toast(now, i18n::tr("The game is already running"), i18n::tr("Join from the game's own menu."));
+                        if !connect.is_empty() {
+                            self.client.send(Command::JoinRunningGame { app_id, friend: 0, connect });
+                        } else {
+                            // A second copy would just fight the first one.
+                            self.toast(now, i18n::tr("The game is already running"), i18n::tr("Join from the game's own menu."));
+                        }
                     } else if let Some(g) = self.local.games.iter().find(|g| g.app_id == app_id) {
                         self.launch_popup = Some(crate::launch_popup::LaunchPopup::new(app_id, g.name.clone(), now));
                         self.client.send(Command::Launch { app_id, install_dir: g.install_dir.clone(), args: client::LaunchArgs::connect(connect) });
@@ -1020,7 +1032,7 @@ impl SteamApp {
                 continue;
             }
             // Starting a game only needs the small "Launching…" window.
-            if !matches!(crate::links::parse(&l), Some(Link::Run(_))) {
+            if !matches!(crate::links::parse(&l), Some(Link::Run(_, _))) {
                 self.show_window(ctx);
             }
             self.pending_links.push(l);
@@ -1036,10 +1048,10 @@ impl SteamApp {
             let nav = |page: &str, arg: Option<String>| Action::Navigate { page: page.into(), arg };
             match crate::links::parse(&raw) {
                 // A non-Steam game: the library knows how to start it.
-                Some(Link::Run(id)) if id & 0x8000_0000 != 0 => actions.push(nav("library", Some(format!("play:{id}")))),
+                Some(Link::Run(id, _)) if id & 0x8000_0000 != 0 => actions.push(nav("library", Some(format!("play:{id}")))),
                 // The demo never starts anything: it asks the sample Steam
                 // Cloud question a real launch can ask.
-                Some(Link::Run(id)) if self.demo_events.is_some() && self.state.app_name(id).is_some() => {
+                Some(Link::Run(id, _)) if self.demo_events.is_some() && self.state.app_name(id).is_some() => {
                     let now = ctx.input(|i| i.time);
                     let name = self.state.app_name(id).unwrap_or_default().to_string();
                     self.launch_popup = Some(crate::launch_popup::LaunchPopup::new(id, name, now));
@@ -1048,18 +1060,30 @@ impl SteamApp {
                         ctx.request_repaint_after(std::time::Duration::from_millis(30));
                     }
                 }
-                Some(Link::Run(id)) => match self.local.games.iter().find(|g| g.app_id == id) {
-                    Some(g) => {
-                        let now = ctx.input(|i| i.time);
-                        self.launch_popup = Some(crate::launch_popup::LaunchPopup::new(id, g.name.clone(), now));
-                        self.client.send(Command::Launch { app_id: id, install_dir: g.install_dir.clone(), args: client::LaunchArgs::default() });
+                Some(Link::Run(id, extra)) => {
+                    if let Some(connect) = extra.filter(|s| !s.is_empty()) {
+                        actions.push(Action::JoinGame { app_id: id, connect });
+                    } else {
+                        match self.local.games.iter().find(|g| g.app_id == id) {
+                            Some(g) => {
+                                let now = ctx.input(|i| i.time);
+                                self.launch_popup = Some(crate::launch_popup::LaunchPopup::new(id, g.name.clone(), now));
+                                self.client.send(Command::Launch { app_id: id, install_dir: g.install_dir.clone(), args: client::LaunchArgs::default() });
+                            }
+                            // Not installed: the install dialog needs the window.
+                            None => {
+                                self.show_window(ctx);
+                                actions.push(nav("library", Some(format!("install:{id}"))));
+                            }
+                        }
                     }
-                    // Not installed: the install dialog needs the window.
-                    None => {
-                        self.show_window(ctx);
-                        actions.push(nav("library", Some(format!("install:{id}"))));
+                }
+                Some(Link::JoinLobby(id, lobby, friend)) => {
+                    actions.push(Action::JoinGame { app_id: id, connect: format!("+connect_lobby {lobby}") });
+                    if friend != 0 {
+                        let _ = friend;
                     }
-                },
+                }
                 Some(Link::Install(id)) => actions.push(nav("library", Some(format!("install:{id}")))),
                 Some(Link::Uninstall(id)) => actions.push(nav("library", Some(format!("uninstall:{id}")))),
                 Some(Link::Validate(id)) => actions.push(nav("library", Some(format!("verify:{id}")))),

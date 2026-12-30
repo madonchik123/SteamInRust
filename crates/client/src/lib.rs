@@ -250,6 +250,8 @@ pub enum Command {
     /// Invite, cancel, accept, decline, remove or leave. Changes the real
     /// account: send it only after the person confirmed.
     FamilyAction { action: model::FamilyAction, language: String },
+    /// Choose which Steam Family member's copy to borrow for a shared game (#322).
+    SetPreferredLender { family: u64, app_id: AppId, lender: SteamId, language: String },
     CancelListing { listing_id: u64 },
     CancelBuyOrder { order_id: u64 },
     /// Buying on the Market, gems, booster packs and pending gifts.
@@ -480,6 +482,7 @@ impl std::fmt::Debug for Command {
             Command::LoadLicenses { language } => f.debug_struct("LoadLicenses").field("language", language).finish(),
             Command::LoadFamily { language } => f.debug_struct("LoadFamily").field("language", language).finish(),
             Command::FamilyAction { action, language } => f.debug_struct("FamilyAction").field("action", action).field("language", language).finish(),
+            Command::SetPreferredLender { family, app_id, lender, language } => f.debug_struct("SetPreferredLender").field("family", family).field("app_id", app_id).field("lender", lender).field("language", language).finish(),
             Command::CancelListing { listing_id } => f.debug_struct("CancelListing").field("listing_id", listing_id).finish(),
             Command::CancelBuyOrder { order_id } => f.debug_struct("CancelBuyOrder").field("order_id", order_id).finish(),
             Command::Economy(r) => f.debug_tuple("Economy").field(r).finish(),

@@ -3724,3 +3724,6 @@
 "15 min" = "15 分钟"
 "From official Steam: {opts}" = "来自官方 Steam：{opts}"
 "Import" = "导入"
+"Preferred copy" = "首选副本"
+"Use this copy" = "使用此副本"
+"Switching to {name}'s copy" = "正在切换到 {name} 的副本"
