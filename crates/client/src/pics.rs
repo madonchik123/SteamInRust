@@ -402,11 +402,14 @@ fn parse_app(id: AppId, text: &str) -> Option<OwnedApp> {
 /// Art in Steam's newer layout ("<hash>/header.jpg"): the header, and the
 /// library capsule, hero and logo from `library_assets_full`. English first.
 fn art_paths(common: &vdf::Obj) -> Vec<String> {
-    fn walk(o: &vdf::Obj, english: bool, out: &mut Vec<(bool, String)>) {
+    fn is_unhashed_capsule(s: &str) -> bool {
+        matches!(s, "library_capsule.jpg" | "library_600x900.jpg" | "library_capsule_2x.jpg" | "library_600x900_2x.jpg")
+    }
+    fn walk(o: &vdf::Obj, english: bool, in_full: bool, out: &mut Vec<(bool, String)>) {
         for (k, v) in o.iter() {
             match v {
-                vdf::Value::Str(s) if s.contains('/') => out.push((english || k == "english", s.clone())),
-                vdf::Value::Obj(inner) => walk(inner, english || k == "english", out),
+                vdf::Value::Str(s) if s.contains('/') || (in_full && is_unhashed_capsule(s)) => out.push((english || k == "english", s.clone())),
+                vdf::Value::Obj(inner) => walk(inner, english || k == "english", in_full, out),
                 _ => {}
             }
         }
@@ -414,7 +417,7 @@ fn art_paths(common: &vdf::Obj) -> Vec<String> {
     let mut found = Vec::new();
     for key in ["header_image", "library_assets_full"] {
         if let Some(o) = common.obj(key) {
-            walk(o, false, &mut found);
+            walk(o, false, key == "library_assets_full", &mut found);
         }
     }
     // English versions win when a file has several languages.

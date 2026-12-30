@@ -75,11 +75,11 @@ pub(super) fn layout(ui: &mut Ui, t: &Theme, title: &str, right: impl FnOnce(&mu
             let line = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), t.px(42.0)));
             right(&mut ui.new_child(UiBuilder::new().max_rect(line).layout(Layout::right_to_left(Align::Center))));
             ui.spacing_mut().item_spacing.y = t.px(6.0);
-            // Sliders: a round knob on a line that is blue up to it.
+            // Sliders: a round knob on a line that is highlighted up to it.
+            // Keep `selection.bg_fill` translucent so text selection inside Settings stays readable.
             let v = ui.visuals_mut();
             v.slider_trailing_fill = true;
             v.handle_shape = egui::style::HandleShape::Circle;
-            v.selection.bg_fill = t.accent;
             v.widgets.inactive.bg_fill = t.surface_hover;
             body(ui);
         });

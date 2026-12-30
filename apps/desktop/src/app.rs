@@ -930,12 +930,17 @@ impl SteamApp {
     /// event loop and gives up), so this brings the main window back first;
     /// the other window opens on the next frame.
     pub(crate) fn can_open_window(&mut self, ctx: &egui::Context, id: egui::ViewportId) -> bool {
-        if !self.hidden || ctx.input(|i| i.raw.viewports.contains_key(&id)) {
+        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let exists = ctx.input(|i| i.raw.viewports.contains_key(&id));
+        if (!self.hidden && !minimized) || exists {
             return true;
         }
-        // Shown but not focused, so macOS stays on the game's space.
+        // Shown (and unminimized) without focusing, so macOS stays on the game's space.
         self.hidden = false;
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        if minimized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        }
         ctx.request_repaint();
         false
     }

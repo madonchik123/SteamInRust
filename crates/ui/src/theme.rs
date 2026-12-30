@@ -1230,8 +1230,8 @@ impl Theme {
         v.faint_bg_color = self.surface;
         v.code_bg_color = self.raised;
         v.hyperlink_color = self.accent;
-        v.selection.bg_fill = self.accent.linear_multiply(0.35);
-        v.selection.stroke = Stroke::new(1.0, self.accent);
+        v.selection.bg_fill = self.accent.gamma_multiply(0.35);
+        v.selection.stroke = Stroke::new(1.0, self.text);
         v.text_cursor.stroke = Stroke::new(2.0, self.accent);
 
         let r = self.corner_small();

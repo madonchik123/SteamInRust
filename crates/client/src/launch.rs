@@ -58,8 +58,9 @@ pub fn mode(app: &OwnedApp, install_dir: &Path, launch_index: Option<usize>) -> 
         return LaunchMode::NoSteam { reason: "game file not found".into() };
     };
     // Steam's DRM wrapper asks the official client before the game starts
-    // ("Application load error 3:0000065432" otherwise, #164).
-    if cfg!(windows) && has_steam_drm(&exe) {
+    // ("Application load error 3:0000065432" otherwise, #164, #343).
+    // Check both the launch exe and child executables (e.g. UE5 `*-Win64-Shipping.exe`).
+    if cfg!(windows) && has_steam_drm_in(&exe, install_dir) {
         return LaunchMode::OfficialSteam { anti_cheat: STEAM_DRM.into() };
     }
     if steamclient_dll(is64).is_none() {
@@ -86,7 +87,7 @@ fn compat_mode(app: &OwnedApp, install_dir: &Path, launch_index: Option<usize>, 
     let Some(is64) = pe_is_64bit(&exe) else {
         return LaunchMode::Unsupported { reason: "game file not found".into() };
     };
-    if has_steam_drm(&exe) {
+    if has_steam_drm_in(&exe, install_dir) {
         return LaunchMode::Unsupported { reason: STEAM_DRM_ON_MAC.into() };
     }
     let dll = crate::compat::windows_dll();
@@ -324,7 +325,43 @@ pub const STEAM_DRM_ON_MAC: &str = "Protected by Steam's DRM, which only the off
 /// error 3:0000065432" when it can't. Only Valve's client can answer it;
 /// SteamInRust leaves the protection alone and hands these games to Steam.
 pub fn has_steam_drm(path: &Path) -> bool {
-    pe_section_names(path).is_some_and(|names| names.iter().any(|n| n == ".bind"))
+    pe_section_names(path).is_some_and(|names| names.iter().any(|n| n.eq_ignore_ascii_case(".bind")))
+}
+
+/// True when `exe` or another game executable under `install_dir` (up to
+/// depth 4, skipping redistributable/support folders) is wrapped in SteamStub
+/// DRM (`.bind` section). UE5/bootstrapper games often leave the top-level
+/// launcher unwrapped while wrapping `Binaries\Win64\*-Win64-Shipping.exe` (#343).
+pub fn has_steam_drm_in(exe: &Path, install_dir: &Path) -> bool {
+    if has_steam_drm(exe) {
+        return true;
+    }
+    fn scan(dir: &Path, depth: u8) -> bool {
+        let Ok(entries) = std::fs::read_dir(dir) else { return false };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                if depth == 0 {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if matches!(name.as_str(), "_commonredist" | "directx" | "redist" | "extras" | "support" | "prerequisites" | "vcredist") {
+                    continue;
+                }
+                if scan(&path, depth - 1) {
+                    return true;
+                }
+            } else if ft.is_file()
+                && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+                && has_steam_drm(&path)
+            {
+                return true;
+            }
+        }
+        false
+    }
+    scan(install_dir, 4)
 }
 
 /// The names of a Windows program's sections.
@@ -1005,11 +1042,28 @@ pub fn reg_string(sub: &str, value: &str) -> Option<String> {
 
 // -------------------------------------------- the official Steam client
 
-/// Where the official client is, from its own registry entry.
+/// Where the official client is, checking HKCU `SteamExe`, `SteamPath`,
+/// HKLM `InstallPath` (WOW6432Node and native), and `local::find_steam_root()`.
 #[cfg(windows)]
 pub fn steam_exe() -> Option<PathBuf> {
-    let p = win::reg_string("Software\\Valve\\Steam", "SteamExe")?;
-    let p = PathBuf::from(p.replace('/', "\\"));
+    if let Some(p) = win::reg_string("Software\\Valve\\Steam", "SteamExe") {
+        let p = PathBuf::from(p.replace('/', "\\"));
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let roots = [
+        win::reg_string("Software\\Valve\\Steam", "SteamPath"),
+        win::reg_string_hklm("SOFTWARE\\WOW6432Node\\Valve\\Steam", "InstallPath"),
+        win::reg_string_hklm("SOFTWARE\\Valve\\Steam", "InstallPath"),
+    ];
+    for root in roots.into_iter().flatten() {
+        let p = PathBuf::from(root.replace('/', "\\")).join("steam.exe");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let p = local::find_steam_root()?.join("steam.exe");
     p.is_file().then_some(p)
 }
 
@@ -1226,7 +1280,11 @@ fn quiet(cmd: &mut Command) -> &mut Command {
 
 fn steam_config(file: &str) -> Option<PathBuf> {
     #[cfg(windows)]
-    let root = PathBuf::from(win::reg_string("Software\\Valve\\Steam", "SteamPath")?.replace('/', "\\"));
+    let root = win::reg_string("Software\\Valve\\Steam", "SteamPath")
+        .or_else(|| win::reg_string_hklm("SOFTWARE\\WOW6432Node\\Valve\\Steam", "InstallPath"))
+        .or_else(|| win::reg_string_hklm("SOFTWARE\\Valve\\Steam", "InstallPath"))
+        .map(|s| PathBuf::from(s.replace('/', "\\")))
+        .or_else(local::find_steam_root)?;
     #[cfg(not(windows))]
     let root = local::find_steam_root()?;
     Some(root.join("config").join(file))
@@ -1565,10 +1623,20 @@ mod win {
     }
 
     pub fn reg_string(sub: &str, value: &str) -> Option<String> {
+        reg_string_at(HKCU, sub, value)
+    }
+
+    pub fn reg_string_hklm(sub: &str, value: &str) -> Option<String> {
+        const HKLM: isize = 0x8000_0002u32 as i32 as isize;
+        reg_string_at(HKLM, sub, value)
+    }
+
+    fn reg_string_at(root: isize, sub: &str, value: &str) -> Option<String> {
         let (sub, value) = (wide(sub), wide(value));
         let mut buf = vec![0u16; 2048];
         let mut len = (buf.len() * 2) as u32;
-        let r = unsafe { RegGetValueW(HKCU, sub.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut len) };
+        const RRF_RT_REG_EXPAND_SZ: u32 = 0x4;
+        let r = unsafe { RegGetValueW(root, sub.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut len) };
         (r == 0).then(|| String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1).min(buf.len())]))
     }
 

@@ -118,7 +118,11 @@ impl Library {
             }
         }
         let mut close = false;
-        ui.ctx().show_viewport_immediate(egui::ViewportId::from_hash_of(("props", app_id)), builder, |ui, _| {
+        let id = egui::ViewportId::from_hash_of(("props", app_id));
+        if ui.ctx().input(|i| i.viewport().minimized.unwrap_or(false)) && !ui.ctx().input(|i| i.raw.viewports.contains_key(&id)) {
+            return;
+        }
+        ui.ctx().show_viewport_immediate(id, builder, |ui, _| {
             if ui.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
                 close = true;
             }

@@ -1630,9 +1630,16 @@ pub fn toasts(app: &mut SteamApp, ctx: &egui::Context) {
     let t = app.prefs.theme.clone();
     let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
     let mut open_report: Option<String> = None;
+    static TOAST_REPORT: std::sync::LazyLock<std::sync::Mutex<Option<String>>> = std::sync::LazyLock::new(Default::default);
+    if let Ok(mut pending) = TOAST_REPORT.lock() {
+        if let Some(err) = pending.take() {
+            open_report = Some(err);
+        }
+    }
     if minimized {
         // When the main window is minimized, show active pop-ups in a small
-        // borderless always-on-top window anchored to the bottom-right corner.
+        // borderless always-on-top deferred viewport (an immediate viewport
+        // panics under eframe 0.37 when rendered inside `new_events`, #342).
         let count = app.toasts.len().min(4) as f32;
         let size = vec2(352.0, (count * 76.0).max(76.0));
         let mut builder = egui::ViewportBuilder::default()
@@ -1647,12 +1654,19 @@ pub fn toasts(app: &mut SteamApp, ctx: &egui::Context) {
             builder = builder.with_position(egui::pos2((mon.x - size.x - 16.0).max(0.0), (mon.y - size.y - 56.0).max(0.0)));
         }
         let snapshot = app.toasts.clone();
-        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("steam-toasts-popup"), builder, |ui, _| {
+        let t_popup = t.clone();
+        ctx.show_viewport_deferred(egui::ViewportId::from_hash_of("steam-toasts-popup"), builder, move |ui, _| {
+            let mut report = None;
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
                 ui.with_layout(Layout::bottom_up(Align::Max), |ui| {
-                    draw_toast_cards(ui, &t, &snapshot, &mut open_report);
+                    draw_toast_cards(ui, &t_popup, &snapshot, &mut report);
                 });
             });
+            if let Some(err) = report {
+                if let Ok(mut pending) = TOAST_REPORT.lock() {
+                    *pending = Some(err);
+                }
+            }
         });
     } else {
         let footer = footer_height(&t);

@@ -1750,7 +1750,7 @@ pub fn toggle(on: &mut bool) -> impl egui::Widget + '_ {
         }
         let k = ui.ctx().animate_bool_with_time(resp.id, *on, 0.15);
         let v = ui.visuals();
-        let fill = w::mix(v.widgets.inactive.bg_fill, v.selection.stroke.color, k);
+        let fill = w::mix(v.widgets.inactive.bg_fill, v.hyperlink_color, k);
         let fill = if ui.is_enabled() { fill } else { fill.gamma_multiply(0.5) };
         ui.painter().rect_filled(rect, egui::CornerRadius::same(11), fill);
         let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, k);

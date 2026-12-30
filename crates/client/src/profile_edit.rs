@@ -39,13 +39,18 @@ pub fn parse(body: &str) -> Result<ProfileEdit, String> {
     let privacy = d.get("Privacy").cloned().unwrap_or(Value::Null);
     let p = privacy.get("PrivacySettings").cloned().unwrap_or(Value::Null);
     let level = |k: &str| num(&p, k).unwrap_or(3) as u8;
+    let state = match loc.get("locStateCode") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    };
     Ok(ProfileEdit {
         persona_name: text(&d, "strPersonaName"),
         real_name: text(&d, "strRealName"),
         custom_url: text(&d, "strCustomURL"),
         summary: text(&d, "strSummary"),
         country: text(&loc, "locCountryCode"),
-        state: text(&loc, "locStateCode"),
+        state,
         city: num(&loc, "locCityCode").filter(|c| *c > 0).map(|c| c.to_string()).unwrap_or_default(),
         location_text: [text(&loc, "locCity"), text(&loc, "locState"), text(&loc, "locCountry")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "),
         privacy: ProfilePrivacy {
@@ -271,7 +276,7 @@ pub async fn locations(web: &Web, country: Option<&str>, state: Option<&str>) ->
         (Some(c), None) => format!("{COMMUNITY}/actions/QueryLocations/{c}"),
         _ => format!("{COMMUNITY}/actions/QueryLocations/"),
     };
-    let v: Value = web.http.get(url).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+    let v: Value = web.http.get(url).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
     Ok(parse_locations(&v))
 }
 
@@ -280,8 +285,9 @@ pub fn parse_locations(v: &Value) -> Vec<(String, String)> {
         .into_iter()
         .flatten()
         .filter_map(|x| {
-            let code = ["countrycode", "statecode", "cityid"].iter().find_map(|k| x.get(*k).map(|c| c.as_str().map(String::from).unwrap_or_else(|| c.to_string())))?;
-            let name = ["countryname", "statename", "cityname"].iter().find_map(|k| x.get(*k).and_then(|n| n.as_str()))?.to_string();
+            // Check narrowest key first so parent fields (e.g. countrycode) never shadow statecode/cityid.
+            let code = ["cityid", "statecode", "countrycode"].iter().find_map(|k| x.get(*k).map(|c| c.as_str().map(String::from).unwrap_or_else(|| c.to_string())))?;
+            let name = ["cityname", "statename", "countryname"].iter().find_map(|k| x.get(*k).and_then(|n| n.as_str()))?.to_string();
             Some((code, name))
         })
         .collect()
@@ -299,5 +305,7 @@ mod tests {
         assert!(e.city.is_empty());
         let l: serde_json::Value = serde_json::from_str(r#"[{"countrycode":"KZ","hasstates":1,"countryname":"Kazakhstan"},{"statecode":"02","statename":"Almaty"},{"cityid":1234,"cityname":"Almaty"}]"#).unwrap();
         assert_eq!(super::parse_locations(&l), vec![("KZ".into(), "Kazakhstan".into()), ("02".into(), "Almaty".into()), ("1234".into(), "Almaty".into())]);
+        let nested: serde_json::Value = serde_json::from_str(r#"[{"countrycode":"FI","countryname":"Finland","statecode":"13","statename":"Uusimaa"},{"countrycode":"FI","countryname":"Finland","statecode":"13","statename":"Uusimaa","cityid":15430,"cityname":"Helsinki"}]"#).unwrap();
+        assert_eq!(super::parse_locations(&nested), vec![("13".into(), "Uusimaa".into()), ("15430".into(), "Helsinki".into())]);
     }
 }

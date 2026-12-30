@@ -75,15 +75,37 @@ pub fn default_steam_root() -> Option<PathBuf> {
 fn windows_registry_path() -> Option<PathBuf> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let out = std::process::Command::new("reg")
-        .args(["query", r"HKCU\Software\Valve\Steam", "/v", "SteamPath"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let line = text.lines().find(|l| l.contains("SteamPath"))?;
-    let value = line.split("REG_SZ").nth(1)?.trim();
-    Some(PathBuf::from(value.replace('/', "\\")))
+    let candidates = [
+        (r"HKCU\Software\Valve\Steam", "SteamPath"),
+        (r"HKLM\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+        (r"HKLM\SOFTWARE\Valve\Steam", "InstallPath"),
+    ];
+    for (key, value_name) in candidates {
+        let Ok(out) = std::process::Command::new("reg")
+            .args(["query", key, "/v", value_name])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let Some(line) = text.lines().find(|l| l.contains(value_name)) else { continue };
+        let value = line
+            .split("REG_EXPAND_SZ")
+            .nth(1)
+            .or_else(|| line.split("REG_SZ").nth(1))
+            .map(str::trim);
+        if let Some(v) = value.filter(|v| !v.is_empty()) {
+            let p = PathBuf::from(v.replace('/', "\\"));
+            if p.join("steamapps").is_dir() || p.join("steam.exe").is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
 }
 
 fn read_vdf(path: &Path) -> Result<vdf::Obj> {

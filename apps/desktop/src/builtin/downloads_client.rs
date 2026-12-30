@@ -338,10 +338,13 @@ impl Downloads {
                 Kind::Done(_) => ctx.navigate("library", Some(format!("play:{id}"))),
             }
         }
-        // Taking it off the list shows while the pointer is on the row.
+        // Taking it off the list shows while the pointer is on the row or on the button itself.
         let removable = matches!(row.kind, Kind::Active(_) | Kind::Queued { .. } | Kind::Update { .. });
-        if removable && ui.rect_contains_pointer(rect) {
-            let x = plain_icon(ui, &format!("dl-x-{id}"), pos2(rect.right() + t.px(18.0), rect.center().y), t.px(24.0), icons::X, t.px(14.0), |h| w::mix(t.text_dim, t.text, h));
+        let x_center = pos2(rect.right() + t.px(18.0), rect.center().y);
+        let x_hit = t.px(24.0);
+        let hover_rect = rect.with_max_x(x_center.x + x_hit / 2.0);
+        if removable && ui.rect_contains_pointer(hover_rect) {
+            let x = plain_icon(ui, &format!("dl-x-{id}"), x_center, x_hit, icons::X, t.px(14.0), |h| w::mix(t.text_dim, t.text, h));
             let (tip, cancels) = if matches!(row.kind, Kind::Update { .. }) { (t!("Dismiss from this list"), false) } else { (t!("Remove from queue"), true) };
             if x.on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 if cancels {

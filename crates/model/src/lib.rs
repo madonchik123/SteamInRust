@@ -2764,9 +2764,12 @@ pub mod art {
     static PATHS: std::sync::RwLock<Option<std::collections::HashMap<(AppId, String), String>>> = std::sync::RwLock::new(None);
     const ASSETS: &str = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps";
 
-    /// Remember an art path from an app's info, like "<hash>/header.jpg".
+    /// Remember an art path from an app's info, like "<hash>/header.jpg" (or an unhashed filename like "library_capsule.jpg").
     pub fn remember(id: AppId, path: &str) {
-        let Some((_, file)) = path.rsplit_once('/') else { return };
+        let file = path.rsplit('/').next().unwrap_or(path);
+        if file.is_empty() {
+            return;
+        }
         if let Ok(mut map) = PATHS.write() {
             map.get_or_insert_with(Default::default).insert((id, file.to_string()), path.to_string());
         }
@@ -2776,11 +2779,11 @@ pub mod art {
         PATHS.read().ok()?.as_ref()?.get(&(id, file.to_string())).cloned()
     }
 
-    /// The newer address when app info gave one, else the classic one.
+    /// The newer address when app info gave a hashed path (`<hash>/file`), else the classic one.
     fn url(id: AppId, file: &str) -> String {
         match known(id, file) {
-            Some(path) => format!("{ASSETS}/{id}/{path}"),
-            None => format!("{CDN}/{id}/{file}"),
+            Some(path) if path.contains('/') => format!("{ASSETS}/{id}/{path}"),
+            _ => format!("{CDN}/{id}/{file}"),
         }
     }
 
@@ -2788,9 +2791,13 @@ pub mod art {
         url(id, "header.jpg")
     }
     pub fn capsule(id: AppId) -> String {
-        // The newest games' covers have another name.
-        let file = if known(id, "library_600x900.jpg").is_none() && known(id, "library_capsule.jpg").is_some() { "library_capsule.jpg" } else { "library_600x900.jpg" };
-        url(id, file)
+        // Newer games and benchmarks/demos may use library_capsule or _2x variants.
+        for file in ["library_600x900.jpg", "library_capsule.jpg", "library_600x900_2x.jpg", "library_capsule_2x.jpg"] {
+            if known(id, file).is_some() {
+                return url(id, file);
+            }
+        }
+        url(id, "library_600x900.jpg")
     }
     pub fn hero(id: AppId) -> String {
         url(id, "library_hero.jpg")

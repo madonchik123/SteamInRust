@@ -372,13 +372,69 @@ pub fn parse_reviews(body: &str) -> Vec<model::ProfileReview> {
         .collect()
 }
 
-/// The groups someone is in (from their profile's XML).
+/// The groups someone is in (from their profile's XML, falling back to the
+/// HTML groups page when Steam omits names/counts past the featured groups).
 pub async fn profile_groups(web: Option<&Web>, steam_id: SteamId) -> Result<Vec<model::ProfileGroup>, String> {
-    let body = http(web).get(format!("{COMMUNITY}/profiles/{steam_id}/?xml=1")).send().await.map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
+    let client = http(web);
+    let body = client
+        .get(format!("{COMMUNITY}/profiles/{steam_id}/?xml=1"))
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .error_for_status()
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
     if !body.contains("<groups>") && body.contains("<privacyState>private") {
         return Err("private".into());
     }
-    Ok(parse_groups(&body))
+    let xml_groups = if body.contains("<profile>") || body.contains("<groups>") {
+        parse_groups(&body)
+    } else {
+        Vec::new()
+    };
+    let needs_html = !body.contains("<groups>") || xml_groups.iter().any(|g| g.name.is_empty());
+    if !needs_html {
+        return Ok(xml_groups);
+    }
+    if let Ok(resp) = client
+        .get(format!("{COMMUNITY}/profiles/{steam_id}/groups/"))
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+    {
+        if let Ok(html) = resp.text().await {
+            let parsed = parse_groups_html(&html);
+            if !parsed.is_empty() {
+                // Keep primary/id metadata from XML when the HTML row matches by name or url.
+                let mut merged = parsed;
+                for g in &mut merged {
+                    if let Some(x) = xml_groups.iter().find(|x| (!x.url.is_empty() && x.url.eq_ignore_ascii_case(&g.url)) || (!x.name.is_empty() && x.name == g.name)) {
+                        if g.id == 0 {
+                            g.id = x.id;
+                        }
+                        if g.primary || x.primary {
+                            g.primary = true;
+                        }
+                        if g.members == 0 {
+                            g.members = x.members;
+                        }
+                        if g.online == 0 {
+                            g.online = x.online;
+                        }
+                    }
+                }
+                return Ok(merged);
+            }
+        }
+    }
+    if !body.contains("<profile>") && !body.contains("<groups>") {
+        return Err("Steam returned an unexpected profile response".into());
+    }
+    Ok(xml_groups)
 }
 
 pub fn parse_groups(xml: &str) -> Vec<model::ProfileGroup> {
@@ -387,8 +443,9 @@ pub fn parse_groups(xml: &str) -> Vec<model::ProfileGroup> {
         let raw = raw.trim().trim_start_matches("<![CDATA[").trim_end_matches("]]>");
         clean(raw)
     };
-    xml.split("<group ")
+    xml.split("<group")
         .skip(1)
+        .filter(|g| g.starts_with(' ') || g.starts_with('>') || g.starts_with('\n') || g.starts_with('\r'))
         .filter_map(|g| {
             let id = field(g, "groupID64").parse().ok()?;
             Some(model::ProfileGroup {
@@ -399,8 +456,40 @@ pub fn parse_groups(xml: &str) -> Vec<model::ProfileGroup> {
                 avatar: field(g, "avatarMedium"),
                 members: field(g, "memberCount").chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0),
                 online: field(g, "membersOnline").chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0),
-                primary: g.starts_with("isPrimary=\"1\""),
+                primary: g.contains("isPrimary=\"1\""),
             })
+        })
+        .collect()
+}
+
+/// Parse groups from `https://steamcommunity.com/profiles/<id>/groups/` HTML.
+pub fn parse_groups_html(html: &str) -> Vec<model::ProfileGroup> {
+    html.split("group_block")
+        .skip(1)
+        .filter_map(|block| {
+            let link_start = block.find("https://steamcommunity.com/groups/")?;
+            let after_link = &block[link_start..];
+            let href = after_link.split('"').next()?;
+            let url = href.trim_start_matches("https://steamcommunity.com/groups/").trim_end_matches('/').to_string();
+            let name = between(block, "class=\"linkTitle\"", "</a>")
+                .map(|s| s.split('>').nth(1).unwrap_or(s))
+                .map(clean)
+                .filter(|s| !s.is_empty())?;
+            let avatar = between(block, "<img src=\"", "\"").unwrap_or_default().to_string();
+            let id = between(block, "data-miniprofile=\"", "\"")
+                .or_else(|| between(block, "leaveGroupPrompt('", "'"))
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
+            let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>().parse::<u32>().unwrap_or(0);
+            let members = between(block, "groupMemberStat", "</a>")
+                .or_else(|| between(block, "groupMemberStat", "</span>"))
+                .map(digits)
+                .unwrap_or(0);
+            let online = between(block, "linkFriend", "</span>")
+                .or_else(|| between(block, "count_link_label", "</span>"))
+                .map(digits)
+                .unwrap_or(0);
+            Some(model::ProfileGroup { id, name, url, headline: String::new(), avatar, members, online, primary: false })
         })
         .collect()
 }
@@ -630,5 +719,20 @@ mod profile_page_tests {
         assert_eq!(g.len(), 2);
         assert_eq!((g[0].name.as_str(), g[0].url.as_str(), g[0].members, g[0].online, g[0].primary), ("Ludum Dare", "ludumdare", 12345, 67, true));
         assert!(!g[1].primary);
+
+        let no_attr_xml = "<groups><group><groupID64>103582791429521408</groupID64><groupName><![CDATA[Valve]]></groupName></group></groups>";
+        let g2 = super::parse_groups(no_attr_xml);
+        assert_eq!(g2.len(), 1);
+        assert_eq!(g2[0].name, "Valve");
+
+        let html = r##"<div class="group_block">
+            <img src="https://avatars.fastly.steamstatic.com/g_medium.jpg">
+            <a class="linkTitle" href="https://steamcommunity.com/groups/coolgroup">Cool Group</a>
+            <a class="groupMemberStat" href="#">1,234 Members</a>
+            <span class="linkFriend">56 Online</span>
+        </div>"##;
+        let gh = super::parse_groups_html(html);
+        assert_eq!(gh.len(), 1);
+        assert_eq!((gh[0].name.as_str(), gh[0].url.as_str(), gh[0].members, gh[0].online), ("Cool Group", "coolgroup", 1234, 56));
     }
 }

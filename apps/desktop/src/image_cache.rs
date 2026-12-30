@@ -224,11 +224,16 @@ impl BytesLoader for ImageCache {
         self.rt.spawn(async move {
             let done = |e: Entry| {
                 if let Entry::Failed(err, _) = &e {
-                    static WARNED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-                    if WARNED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20 {
-                        tracing::warn!("picture {uri}: {err}");
-                    } else {
+                    // Expected 404/gone responses from fallback probes (e.g. legacy library_600x900.jpg) stay at debug level.
+                    if err.starts_with(ui::widgets::GONE) {
                         tracing::debug!("picture {uri}: {err}");
+                    } else {
+                        static WARNED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+                        if WARNED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20 {
+                            tracing::warn!("picture {uri}: {err}");
+                        } else {
+                            tracing::debug!("picture {uri}: {err}");
+                        }
                     }
                 }
                 entries.lock().unwrap().insert(uri.clone(), e);
