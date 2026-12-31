@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.1](https://github.com/madonchik123/SteamInRust/compare/v0.30.0...v0.30.1) (2026-12-31)
+
+
+### Fixes
+
+* resolve issues [#353](https://github.com/madonchik123/SteamInRust/issues/353), [#354](https://github.com/madonchik123/SteamInRust/issues/354), [#358](https://github.com/madonchik123/SteamInRust/issues/358), [#359](https://github.com/madonchik123/SteamInRust/issues/359), and [#360](https://github.com/madonchik123/SteamInRust/issues/360) ([#362](https://github.com/madonchik123/SteamInRust/issues/362)) ([b272e19](https://github.com/madonchik123/SteamInRust/commit/b272e19b911b7637712fe8d43c6ce29953fe84e0))
+
 ## [0.30.0](https://github.com/madonchik123/SteamInRust/compare/v0.29.1...v0.30.0) (2026-12-30)
 
 
