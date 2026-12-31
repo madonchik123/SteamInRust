@@ -131,19 +131,21 @@ impl Library {
                     t.text_on(accent),
                 );
                 let draw_text = |ui: &mut Ui, text_w: f32| {
-                    ui.set_width(text_w);
-                    ui.spacing_mut().item_spacing.y = t.spacing.xs;
-                    ui.label(w::styled(&kind_label, t.typography.caption, accent));
-                    let mut title_job = egui::text::LayoutJob::simple(e.title.clone(), t.typography.body_l.font(), t.text, text_w);
-                    title_job.wrap.max_rows = 2;
-                    title_job.wrap.overflow_character = Some('…');
-                    ui.label(title_job);
-                    if !snippet.is_empty() {
-                        let mut snip_job = egui::text::LayoutJob::simple(snippet.clone(), t.typography.body_s.font(), t.text_dim, text_w);
-                        snip_job.wrap.max_rows = 3;
-                        snip_job.wrap.overflow_character = Some('…');
-                        ui.label(snip_job);
-                    }
+                    ui.vertical(|ui| {
+                        ui.set_width(text_w);
+                        ui.spacing_mut().item_spacing.y = t.spacing.xs;
+                        ui.label(w::styled(&kind_label, t.typography.caption, accent));
+                        let mut title_job = egui::text::LayoutJob::simple(e.title.clone(), t.typography.body_l.font(), t.text, text_w);
+                        title_job.wrap.max_rows = 2;
+                        title_job.wrap.overflow_character = Some('…');
+                        ui.label(title_job);
+                        if !snippet.is_empty() {
+                            let mut snip_job = egui::text::LayoutJob::simple(snippet.clone(), t.typography.body_s.font(), t.text_dim, text_w);
+                            snip_job.wrap.max_rows = 3;
+                            snip_job.wrap.overflow_character = Some('…');
+                            ui.label(snip_job);
+                        }
+                    });
                 };
                 if side_by_side {
                     let img_w = (avail * 0.44).clamp(160.0, 240.0);

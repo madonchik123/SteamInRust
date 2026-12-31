@@ -1067,48 +1067,120 @@ impl Profile {
         }
     }
 
-    /// A few items from the Steam inventory, like Steam's item showcase.
+    /// Render only the showcases the user actually enabled on Steam (#353),
+    /// instead of fabricating an "Item showcase" from arbitrary inventory items.
     fn showcase(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: SteamId) {
-        if self.showcase_requested.insert(id) {
-            ctx.send(Command::LoadInventory { steam_id: id, app_id: 753, context_id: 6, language: i18n::language().steam_name().into() });
-        }
-        let Some(inv) = ctx.state.inventories.get(&(id, 753, 6)) else { return };
-        if inv.items.is_empty() || inv.error.is_some() {
+        let Some(info) = ctx.state.profiles.get(&id).cloned() else { return };
+        if !info.customizations_loaded || info.customizations.is_empty() {
             return;
         }
-        // Prefer backgrounds and emoticons, then anything colorful.
-        let mut items: Vec<model::InventoryItem> = inv.items.clone();
-        items.sort_by_key(|i| std::cmp::Reverse((i.kind.to_lowercase().contains("background") as u8, i.marketable as u8)));
-        let mut go = false;
-        section(ui, t, t!("Item showcase"), "", |ui| {
-            inset(ui, t, |ui| {
-                let size = t.dense(84.0);
-                let gap = t.spacing.sm;
-                let cols = (((ui.available_width() + gap) / (size + gap)).floor() as usize).max(1);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    for item in items.iter().take(cols) {
-                        let (r, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
-                        ui.painter().rect_filled(r, t.corner_small(), t.raised);
-                        if !w::paint_contain(ui, r.shrink(6.0), &art::econ(&item.icon, 192), Align2::CENTER_CENTER) {
-                            w::skeleton(ui, t, r.shrink(6.0), t.corner_small());
-                        }
-                        if let Some(c) = crate::builtin::inventory::rarity_color(item) {
-                            let bar = Rect::from_min_max(pos2(r.left() + 8.0, r.bottom() - 5.0), pos2(r.right() - 8.0, r.bottom() - 2.5));
-                            ui.painter().rect_filled(bar, CornerRadius::same(2), c);
-                        }
-                        if resp.on_hover_text(format!("{}\n{}", item.name, item.kind)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                            go = true;
+        for sc in &info.customizations {
+            match sc.customization_type {
+                // CustomText (8)
+                8 => {
+                    if let Some(slot) = sc.slots.first() {
+                        let title = if slot.title.trim().is_empty() { t!("Custom Info Box") } else { slot.title.as_str() };
+                        section(ui, t, title, "", |ui| {
+                            if !slot.notes.trim().is_empty() {
+                                summary_with_emoticons(ui, t, &slot.notes, t.typography.body_m.size, t.text);
+                            }
+                        });
+                    }
+                }
+                // FavoriteGame (6)
+                6 => {
+                    if let Some(slot) = sc.slots.first().filter(|s| s.app_id != 0) {
+                        let app = slot.app_id;
+                        let name = ctx.state.app_name(app).map(String::from).unwrap_or_else(|| format!("App {app}"));
+                        let mut open = false;
+                        section(ui, t, t!("Favorite Game"), "", |ui| {
+                            inset(ui, t, |ui| {
+                                ui.horizontal(|ui| {
+                                    let (r, resp) = ui.allocate_exact_size(vec2(t.dense(184.0), t.dense(69.0)), Sense::click());
+                                    if !w::paint_cover(ui, r, &art::header(app), t.corner_small()) {
+                                        w::skeleton(ui, t, r, t.corner_small());
+                                    }
+                                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                        open = true;
+                                    }
+                                    ui.add_space(t.spacing.sm);
+                                    ui.vertical(|ui| {
+                                        if ui.link(w::heading_s(t, &name, t.text)).clicked() {
+                                            open = true;
+                                        }
+                                        if !slot.notes.trim().is_empty() {
+                                            ui.label(w::body_s(t, &slot.notes, t.text_dim));
+                                        }
+                                    });
+                                });
+                            });
+                        });
+                        if open {
+                            ctx.act(crate::shell::game_page(ctx.state, app));
                         }
                     }
-                });
-            });
-            if ui.link(w::body_m(t, t!("Open inventory"), t.accent)).clicked() {
-                ctx.navigate("profile", Some(format!("{id}/inventory")));
+                }
+                // ItemShowcase (3) or TradeShowcase (4): show only the real slotted items.
+                3 | 4 => {
+                    let wanted: Vec<(model::AppId, u64, u64)> = sc
+                        .slots
+                        .iter()
+                        .filter(|s| s.app_id != 0 && s.item_asset_id != 0)
+                        .map(|s| (s.app_id, s.item_context_id, s.item_asset_id))
+                        .collect();
+                    if wanted.is_empty() {
+                        continue;
+                    }
+                    let mut pairs: Vec<(model::AppId, u64)> = wanted.iter().map(|&(a, c, _)| (a, c)).collect();
+                    pairs.sort_unstable();
+                    pairs.dedup();
+                    let mut found: Vec<(model::AppId, model::InventoryItem)> = Vec::new();
+                    for (app, context) in pairs {
+                        if ctx.state.inventories.get(&(id, app, context)).is_none() && self.showcase_requested.insert(id ^ ((app as u64) << 16) ^ context) {
+                            ctx.send(Command::LoadInventory { steam_id: id, app_id: app, context_id: context, language: i18n::language().steam_name().into() });
+                        }
+                        if let Some(inv) = ctx.state.inventories.get(&(id, app, context)) {
+                            for &(_, _, asset) in wanted.iter().filter(|&&(a, c, _)| a == app && c == context) {
+                                if let Some(item) = inv.items.iter().find(|it| it.asset_id == asset) {
+                                    found.push((app, item.clone()));
+                                }
+                            }
+                        }
+                    }
+                    if found.is_empty() {
+                        continue;
+                    }
+                    let heading = if sc.customization_type == 4 { t!("Items Up for Trade") } else { t!("Item showcase") };
+                    let mut go = None;
+                    section(ui, t, heading, "", |ui| {
+                        inset(ui, t, |ui| {
+                            let size = t.dense(84.0);
+                            let gap = t.spacing.sm;
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(gap, gap);
+                                for (app, item) in &found {
+                                    let (r, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
+                                    ui.painter().rect_filled(r, t.corner_small(), t.raised);
+                                    if !w::paint_contain(ui, r.shrink(6.0), &art::econ(&item.icon, 192), Align2::CENTER_CENTER) {
+                                        w::skeleton(ui, t, r.shrink(6.0), t.corner_small());
+                                    }
+                                    if let Some(c) = crate::builtin::inventory::rarity_color(item) {
+                                        let bar = Rect::from_min_max(pos2(r.left() + 8.0, r.bottom() - 5.0), pos2(r.right() - 8.0, r.bottom() - 2.5));
+                                        ui.painter().rect_filled(bar, CornerRadius::same(2), c);
+                                    }
+                                    if resp.on_hover_text(format!("{}\n{}", item.name, item.kind)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                        go = Some(*app);
+                                    }
+                                }
+                            });
+                        });
+                    });
+                    if let Some(app) = go {
+                        ctx.navigate("inventory", Some(format!("{id}/{app}")));
+                    }
+                }
+                _ => {}
             }
-        });
-        if go {
-            ctx.navigate("inventory", Some(format!("{id}/753")));
         }
     }
 

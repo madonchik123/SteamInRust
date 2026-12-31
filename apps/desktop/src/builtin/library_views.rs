@@ -1270,10 +1270,31 @@ impl Library {
         (!owners.is_empty()).then_some(owners)
     }
 
+    /// All family copies for a non-excluded shared game, including your own if you own it.
+    pub(crate) fn family_all_copies(state: &client::State, id: AppId) -> Option<Vec<model::Persona>> {
+        let shared = state.family.as_ref()?.as_ref().ok()?.family.as_ref()?.shared.iter().find(|a| a.app_id == id)?;
+        if shared.excluded {
+            return None;
+        }
+        let owners: Vec<model::Persona> = shared.owners.iter().map(|&owner| state.persona(owner)).collect();
+        (!owners.is_empty()).then_some(owners)
+    }
+
     /// Shows how many copies of a game are available in your Steam Family and who owns them.
-    /// When multiple family members own it, lets you choose which copy to borrow (#322).
+    /// When multiple family members own it (even if you own the base game yourself),
+    /// lets you choose which copy to borrow (#322, #358).
     fn family_card(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: AppId) {
-        let Some(owners) = Self::family_copies(ctx.state, id) else { return };
+        let Some(all_owners) = Self::family_all_copies(ctx.state, id) else { return };
+        let you_own = all_owners.iter().any(|p| p.steam_id == ctx.state.steam_id);
+        // If you're the only owner in the family, nothing extra to show.
+        if you_own && all_owners.len() < 2 {
+            return;
+        }
+        let owners: Vec<model::Persona> = if you_own {
+            all_owners
+        } else {
+            all_owners.into_iter().filter(|p| p.steam_id != ctx.state.steam_id).collect()
+        };
         let family_info = ctx
             .state
             .family
@@ -1303,6 +1324,7 @@ impl Library {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(t.spacing.sm, t.spacing.xs);
                     for p in &owners {
+                        let is_me = p.steam_id == ctx.state.steam_id;
                         let is_preferred = preferred == Some(p.steam_id);
                         let (r, resp) = ui.allocate_exact_size(vec2(t.dense(32.0), t.dense(32.0)), Sense::click());
                         let color = crate::shell::status_color(t, p);
@@ -1313,10 +1335,11 @@ impl Library {
                         if resp.on_hover_text(p.display_name()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                             ctx.navigate("profile", Some(p.steam_id.to_string()));
                         }
+                        let base_name = if is_me { t!("Your copy").to_string() } else { p.display_name().to_string() };
                         let label = if is_preferred {
-                            format!("{} · {}", p.display_name(), t!("Preferred copy"))
+                            format!("{base_name} · {}", t!("Preferred copy"))
                         } else {
-                            p.display_name().to_string()
+                            base_name.clone()
                         };
                         let kind = if is_preferred { w::Kind::Primary } else { w::Kind::Secondary };
                         if w::button(ui, t, if is_preferred { Some(icons::CHECK) } else { None }, &label, kind, w::Size::Sm)
@@ -1324,7 +1347,7 @@ impl Library {
                             .clicked()
                             && !is_preferred
                         {
-                            pick_lender = Some((p.steam_id, p.display_name().to_string()));
+                            pick_lender = Some((p.steam_id, base_name));
                         }
                     }
                 });

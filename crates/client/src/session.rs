@@ -1752,7 +1752,7 @@ async fn online(
             Some(call) = ipc_rx.recv() => st.ipc_call(call, sink),
             Some(app_id) = exit_rx.recv() => {
                 st.running.remove(&app_id);
-                st.official.remove(&app_id);
+                let was_official = st.official.remove(&app_id).is_some();
                 if let Some(token) = st.launch_tokens.remove(&app_id) {
                     launch::swap_exited(&token);
                     st.game_servers.stop(&token);
@@ -1778,6 +1778,8 @@ async fn online(
                 }
                 if st.playing == Some(app_id) {
                     st.playing = None;
+                }
+                if st.playing.is_none() && (was_official || st.official.is_empty()) {
                     // Launching paused idle farming; carry on now the game closed.
                     st.sync_idle_pause();
                     let _ = st.send_played();
@@ -2967,6 +2969,33 @@ impl Online {
                 .await;
             if let Ok(c) = custom {
                 info.theme = c.profile_theme.as_ref().map(|t| t.theme_id().to_string()).unwrap_or_default();
+                info.customizations = c
+                    .customizations
+                    .into_iter()
+                    .filter(|x| x.active())
+                    .map(|x| model::ProfileShowcase {
+                        customization_type: x.customization_type() as i32,
+                        large: x.large(),
+                        level: x.level(),
+                        slots: x
+                            .slots
+                            .into_iter()
+                            .map(|s| model::ProfileShowcaseSlot {
+                                slot: s.slot(),
+                                app_id: s.appid(),
+                                published_file_id: s.publishedfileid(),
+                                item_asset_id: s.item_assetid(),
+                                item_context_id: s.item_contextid(),
+                                title: s.title().to_string(),
+                                notes: s.notes().to_string(),
+                                account_id: s.accountid(),
+                                badge_id: s.badgeid(),
+                                replay_year: s.replay_year(),
+                            })
+                            .collect(),
+                    })
+                    .collect();
+                info.customizations_loaded = true;
             }
             let reply = conn
                 .request(emsg::CLIENT_FRIEND_PROFILE_INFO, &CMsgClientFriendProfileInfo { steamid_friend: Some(steam_id) })
@@ -3545,10 +3574,18 @@ async fn reload_achievements(conn: Connection, me: SteamId, app_id: AppId, langu
         sink(Event::LaunchMode { app_id, mode: mode.clone() });
         match mode {
             crate::LaunchMode::OfficialSteam { .. } => {
-                // The official client runs it; we only follow along. No
-                // GamesPlayed from us (Steam sends its own) and no cloud sync.
+                // The official client runs it; we only follow along. Pause any
+                // idle farming and clear our GamesPlayed list so Valve doesn't
+                // think the game is already running on another PC (#359).
                 self.running.insert(app_id, 0);
                 self.official.insert(app_id, dir.to_path_buf());
+                self.sync_idle_pause();
+                if self.link == Link::Online && self.playing.is_none() {
+                    let _ = games_played(&self.conn, &[]);
+                }
+                if self.idle.active() {
+                    sink(Event::Idle(self.idle.status()));
+                }
                 let (tx, sink, args, me, offline) = (exit_tx.clone(), sink.clone(), args.clone(), self.me, self.link != Link::Online);
                 tokio::task::spawn_blocking(move || {
                     let started = || sink(Event::GameStarted { app_id });
@@ -4142,8 +4179,16 @@ impl Online {
         if !self.idle.active() {
             return;
         }
-        match self.playing {
-            Some(app) if self.idle.pause_on_launch => {
+        // Always pause idle farming while an OfficialSteam game runs so Valve
+        // doesn't reject it as "already running on another computer" (#359).
+        let official_app = self.official.keys().next().copied();
+        match (official_app, self.playing) {
+            (Some(app), _) => {
+                if self.idle.paused_for != Some(app) {
+                    self.idle.pause(app);
+                }
+            }
+            (None, Some(app)) if self.idle.pause_on_launch => {
                 if self.idle.paused_for != Some(app) {
                     self.idle.pause(app);
                 }

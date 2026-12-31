@@ -728,7 +728,10 @@ impl SteamApp {
                 }
                 Event::AccountInfo { .. } => self.saved = client::store::load(),
                 Event::GameStarted { app_id } => {
-                    self.overlay.game_started(*app_id, self.prefs.overlay_enabled);
+                    let official = matches!(self.state.launch_modes.get(app_id), Some(client::LaunchMode::OfficialSteam { .. }));
+                    // OfficialSteam (VAC) games run Valve's own overlay on Shift+Tab;
+                    // grabbing it too opens two overlays and unhides the main window (#354).
+                    self.overlay.game_started(*app_id, self.prefs.overlay_enabled && !official);
                     if let Some(p) = self.launch_popup.as_mut().filter(|p| p.app_id == *app_id) {
                         p.stage = crate::launch_popup::Stage::Running(now);
                     }

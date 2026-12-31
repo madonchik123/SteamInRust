@@ -690,9 +690,38 @@ pub struct ProfileInfo {
     pub mini_background: Option<String>,
     #[serde(default)]
     pub mini_background_video: Option<String>,
-    /// The profile's Steam theme ("Summer", "DarkMode"…; "" for the default).
+    /// The profile's Steam theme ("Summer", "DarkMode", "GameProfile"…; "" for the default).
     #[serde(default)]
     pub theme: String,
+    /// Active showcases configured by the user (`Player.GetProfileCustomization#1`).
+    #[serde(default)]
+    pub customizations: Vec<ProfileShowcase>,
+    /// True once `GetProfileCustomization` answered (even if empty).
+    #[serde(default)]
+    pub customizations_loaded: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ProfileShowcase {
+    /// `EProfileCustomizationType` (2=GameCollector, 3=ItemShowcase, 4=TradeShowcase, 5=Badges, 6=FavoriteGame, 8=CustomText, 24=Replay…).
+    pub customization_type: i32,
+    pub large: bool,
+    pub level: u32,
+    pub slots: Vec<ProfileShowcaseSlot>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ProfileShowcaseSlot {
+    pub slot: u32,
+    pub app_id: AppId,
+    pub published_file_id: u64,
+    pub item_asset_id: u64,
+    pub item_context_id: u64,
+    pub title: String,
+    pub notes: String,
+    pub account_id: u32,
+    pub badge_id: u32,
+    pub replay_year: u32,
 }
 
 /// Steam community visibility of a profile.

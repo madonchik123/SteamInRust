@@ -351,8 +351,15 @@ pub(super) fn section<R>(ui: &mut Ui, t: &Theme, title: &str, note: &str, add: i
         let width = ui.available_width();
         if !title.is_empty() || !note.is_empty() {
             let (bar, _) = ui.allocate_exact_size(vec2(width, t.px(40.0)), Sense::hover());
-            w::paint_fill(ui, t, bar, CornerRadius::ZERO, &t.look(c, Interact { selected: true, ..Default::default() }).fill);
-            line_of_text(ui, bar.left_center() + vec2(t.px(10.0), 0.0), title, w::font(t.px(16.0)), t.on_accent, width * 0.65);
+            let fill = t.look(c, Interact { selected: true, ..Default::default() }).fill;
+            w::paint_fill(ui, t, bar, CornerRadius::ZERO, &fill);
+            let title_color = match fill {
+                ui::theme::ResolvedFill::Color(col) if col.a() == 0 => t.text,
+                ui::theme::ResolvedFill::Color(col) => ui::theme::text_on(col),
+                ui::theme::ResolvedFill::Linear { a, b, .. } if a.a() == 0 && b.a() == 0 => t.text,
+                _ => t.on_accent,
+            };
+            line_of_text(ui, bar.left_center() + vec2(t.px(10.0), 0.0), title, w::font(t.px(16.0)), title_color, width * 0.65);
             if !note.is_empty() {
                 let g = ui.painter().layout_no_wrap(note.to_string(), w::font(t.px(13.0)), t.text);
                 ui.painter().galley(pos2(bar.right() - t.px(10.0) - g.size().x, bar.center().y - g.size().y / 2.0), g, t.text);
