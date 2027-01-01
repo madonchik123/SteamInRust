@@ -272,6 +272,8 @@ mod status_tests {
         assert_eq!(end_zero.next, 0);
 
         assert!(parse_activity_page(r#"{"success":false}"#, false).is_err());
+        assert!(parse_activity_page(r#"{}"#, true).is_err());
+        assert!(parse_activity_page(r#"{"error":"rate limited"}"#, true).is_err());
         assert!(parse_activity_page("<html>sign in</html>", true).is_err());
     }
 

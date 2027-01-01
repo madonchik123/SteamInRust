@@ -403,8 +403,8 @@ pub struct Library {
     started: HashMap<AppId, u64>,
     /// Installed build and branch per game, read from disk now and then.
     builds: HashMap<AppId, (std::time::Instant, u64, String)>,
-    /// Local screenshots cached per game so the page avoids `read_dir` every frame.
-    screenshots_cache: HashMap<AppId, (std::time::Instant, Vec<local::screenshots::Shot>)>,
+    /// Local screenshots cached for the current game/account/root so the page avoids `read_dir` every frame.
+    screenshots_cache: Option<((AppId, u32, std::path::PathBuf), std::time::Instant, Vec<local::screenshots::Shot>)>,
     reports: HashMap<AppId, VerifyReport>,
     pending: Option<String>,
     events: HashMap<AppId, news::EventsSlot>,

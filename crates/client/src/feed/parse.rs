@@ -21,8 +21,9 @@ pub fn parse_activity_page(body: &str, older: bool) -> Result<Feed, String> {
         "Steam didn't send the activity feed".to_string()
     })?;
     let ok = v.get("success").is_some_and(|s| s.as_bool() == Some(true) || s.as_u64() == Some(1));
+    let explicit_end = v.get("success").is_some_and(|s| s.as_bool() == Some(false) || s.as_u64() == Some(0));
     if !ok {
-        if older {
+        if older && explicit_end {
             tracing::debug!("older activity page returned success={:?}; treating as end of feed", v.get("success"));
             return Ok(Feed::default());
         }
