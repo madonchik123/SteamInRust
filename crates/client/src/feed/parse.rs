@@ -10,12 +10,22 @@ const BASE_ID: u64 = 76561197960265728;
 /// The answer of `ajaxgetusernews`: JSON with the feed's HTML (one day) and
 /// the link to the day before.
 pub fn parse_activity(body: &str) -> Result<Feed, String> {
+    parse_activity_page(body, false)
+}
+
+/// Like [`parse_activity`], except older pages (`older = true`, `start > 0`)
+/// treat a JSON `success: false` / `0` response as the end of the feed.
+pub fn parse_activity_page(body: &str, older: bool) -> Result<Feed, String> {
     let v: serde_json::Value = serde_json::from_str(body).map_err(|_| {
         tracing::debug!("activity feed wasn't JSON ({} bytes)", body.len());
         "Steam didn't send the activity feed".to_string()
     })?;
     let ok = v.get("success").is_some_and(|s| s.as_bool() == Some(true) || s.as_u64() == Some(1));
     if !ok {
+        if older {
+            tracing::debug!("older activity page returned success={:?}; treating as end of feed", v.get("success"));
+            return Ok(Feed::default());
+        }
         tracing::debug!("activity feed returned success={:?}", v.get("success"));
         return Err("Steam didn't send the activity feed".into());
     }

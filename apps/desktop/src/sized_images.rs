@@ -11,12 +11,15 @@
 use egui::ColorImage;
 use egui::load::{BytesPoll, ImageLoadResult, ImageLoader, ImagePoll, LoadError, SizeHint};
 use std::collections::HashMap;
-use std::sync::mpsc::{Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// Decoded pictures nobody picked up for this long are dropped.
 const UNCLAIMED_FOR: Duration = Duration::from_secs(10);
+/// Queued decode jobs skipped during scrolling are dropped instead of decoded.
+const STALE_PENDING: Duration = Duration::from_millis(500);
+const STALE_PASSES: u64 = 4;
 const MAX_IMAGE_DIM: u32 = 8192;
 const MAX_IMAGE_ALLOC: u64 = 64 << 20;
 
@@ -38,7 +41,8 @@ pub fn inline_url(url: &str, max_w: f32, max_h: f32, ppp: f32) -> String {
 }
 
 enum Entry {
-    Pending,
+    /// Pass number and time when this pending decode was last asked for.
+    Pending(u64, Instant),
     Ready(Arc<ColorImage>, Instant),
     Failed(String),
 }
@@ -52,25 +56,43 @@ struct Job {
     ctx: egui::Context,
 }
 
+#[derive(Default)]
+struct Queue {
+    jobs: Vec<Job>,
+    closed: bool,
+}
+
 pub struct SizedLoader {
     entries: Arc<Mutex<HashMap<String, Entry>>>,
-    jobs: Mutex<Sender<Job>>,
+    queue: Arc<(Mutex<Queue>, Condvar)>,
+    pass: Arc<AtomicU64>,
     swept: Mutex<Instant>,
+}
+
+impl Drop for SizedLoader {
+    fn drop(&mut self) {
+        let (lock, cv) = &*self.queue;
+        lock.lock().unwrap().closed = true;
+        cv.notify_all();
+    }
 }
 
 impl SizedLoader {
     pub fn install(ctx: &egui::Context) {
+        Self::install_with_pass(ctx, Arc::new(AtomicU64::new(0)));
+    }
+
+    pub fn install_with_pass(ctx: &egui::Context, pass: Arc<AtomicU64>) {
         let entries: Arc<Mutex<HashMap<String, Entry>>> = Default::default();
-        let (tx, rx) = std::sync::mpsc::channel::<Job>();
-        let rx = Arc::new(Mutex::new(rx));
+        let queue: Arc<(Mutex<Queue>, Condvar)> = Default::default();
         // A few decoders: enough to keep up with scrolling, few enough that a
         // page of art doesn't hold dozens of full-size pictures at once.
         let threads = std::thread::available_parallelism().map(|n| (n.get() / 2).clamp(1, 3)).unwrap_or(2);
         for i in 0..threads {
-            let (rx, entries) = (rx.clone(), entries.clone());
-            let _ = std::thread::Builder::new().name(format!("picture-decode-{i}")).spawn(move || worker(&rx, &entries));
+            let (queue, entries, pass) = (queue.clone(), entries.clone(), pass.clone());
+            let _ = std::thread::Builder::new().name(format!("picture-decode-{i}")).spawn(move || worker(&queue, &entries, &pass));
         }
-        ctx.add_image_loader(Arc::new(SizedLoader { entries, jobs: Mutex::new(tx), swept: Mutex::new(Instant::now()) }));
+        ctx.add_image_loader(Arc::new(SizedLoader { entries, queue, pass, swept: Mutex::new(Instant::now()) }));
     }
 
     /// Drop decoded pictures that were never uploaded (scrolled past while decoding).
@@ -84,20 +106,51 @@ impl SizedLoader {
     }
 }
 
-fn worker(rx: &Mutex<Receiver<Job>>, entries: &Mutex<HashMap<String, Entry>>) {
+fn worker(queue: &(Mutex<Queue>, Condvar), entries: &Mutex<HashMap<String, Entry>>, pass: &AtomicU64) {
+    let (lock, cv) = queue;
     loop {
-        let Ok(job) = rx.lock().unwrap().recv() else { return };
+        let job = {
+            let mut q = lock.lock().unwrap();
+            loop {
+                // LIFO: decode what's on screen now before what was scrolled past.
+                if let Some(job) = q.jobs.pop() {
+                    break job;
+                }
+                if q.closed {
+                    return;
+                }
+                q = cv.wait(q).unwrap();
+            }
+        };
+        let now_pass = pass.load(Ordering::Relaxed);
+        let stale = {
+            let mut map = entries.lock().unwrap();
+            match map.get(&job.uri) {
+                Some(Entry::Pending(p, asked)) if now_pass.saturating_sub(*p) >= STALE_PASSES && asked.elapsed() > STALE_PENDING => {
+                    map.remove(&job.uri);
+                    true
+                }
+                Some(Entry::Pending(..)) => false,
+                _ => true,
+            }
+        };
+        if stale {
+            continue;
+        }
         let result = decode(&job.bytes, job.cover, job.w, job.h);
         let mut map = entries.lock().unwrap();
         // Forgotten meanwhile (another page): don't keep it.
-        if matches!(map.get(&job.uri), Some(Entry::Pending)) {
+        if let Some(Entry::Pending(p, asked)) = map.get(&job.uri) {
+            let repaint = !(pass.load(Ordering::Relaxed).saturating_sub(*p) >= STALE_PASSES && asked.elapsed() > STALE_PENDING);
             map.insert(job.uri.clone(), match result {
                 Ok(image) => Entry::Ready(Arc::new(image), Instant::now()),
                 // Not a picture we can read: final (the widget shows its fallback).
                 Err(e) => Entry::Failed(format!("{}can't decode: {e}", ui::widgets::GONE)),
             });
             drop(map);
-            job.ctx.request_repaint();
+            if repaint {
+                job.ctx.request_repaint();
+            }
         }
     }
 }
@@ -136,23 +189,32 @@ impl ImageLoader for SizedLoader {
             return Err(LoadError::NotSupported);
         };
         self.sweep();
-        match self.entries.lock().unwrap().get(uri) {
-            Some(Entry::Pending) => return Ok(ImagePoll::Pending { size: None }),
-            Some(Entry::Ready(image, _)) => return Ok(ImagePoll::Ready { image: image.clone() }),
-            Some(Entry::Failed(e)) => return Err(LoadError::Loading(e.clone())),
-            None => {}
+        let now_pass = self.pass.load(Ordering::Relaxed);
+        let now = Instant::now();
+        {
+            let mut map = self.entries.lock().unwrap();
+            match map.get_mut(uri) {
+                Some(Entry::Pending(p, asked)) => {
+                    *p = now_pass;
+                    *asked = now;
+                    return Ok(ImagePoll::Pending { size: None });
+                }
+                Some(Entry::Ready(image, _)) => return Ok(ImagePoll::Ready { image: image.clone() }),
+                Some(Entry::Failed(e)) => return Err(LoadError::Loading(e.clone())),
+                None => {}
+            }
         }
         match ctx.try_load_bytes(url) {
             Ok(BytesPoll::Ready { bytes, .. }) => {
-                self.entries.lock().unwrap().insert(uri.to_string(), Entry::Pending);
+                self.entries.lock().unwrap().insert(uri.to_string(), Entry::Pending(now_pass, now));
                 // The decoder has its own copy now; the disk cache has the file.
                 for loader in ctx.loaders().bytes.lock().iter() {
                     loader.forget(url);
                 }
                 let job = Job { uri: uri.to_string(), bytes, cover, w, h, ctx: ctx.clone() };
-                if self.jobs.lock().unwrap().send(job).is_err() {
-                    self.entries.lock().unwrap().insert(uri.to_string(), Entry::Failed("no decoder".into()));
-                }
+                let (lock, cv) = &*self.queue;
+                lock.lock().unwrap().jobs.push(job);
+                cv.notify_one();
                 Ok(ImagePoll::Pending { size: None })
             }
             Ok(BytesPoll::Pending { size }) => Ok(ImagePoll::Pending { size }),
@@ -173,7 +235,7 @@ impl ImageLoader for SizedLoader {
     }
 
     fn has_pending(&self) -> bool {
-        self.entries.lock().unwrap().values().any(|e| matches!(e, Entry::Pending))
+        self.entries.lock().unwrap().values().any(|e| matches!(e, Entry::Pending(..)))
     }
 }
 

@@ -163,6 +163,10 @@ cargo test -p steam-rs
 
 ---
 
+## Авторы и благодарности
+
+- **JOHYUNG DESIGN** ([GitHub @j0hyung-svg](https://github.com/j0hyung-svg) · [Instagram @j0hyung.svg](https://www.instagram.com/j0hyung.svg/)) — дизайн иконки приложения, предложения по UX и идеи по улучшению
+
 ## Поддержка
 
 Если проект полезен, поддержать разработку можно на [Boosty](https://boosty.to/32tq).

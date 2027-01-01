@@ -819,7 +819,13 @@ impl Library {
             return;
         }
         let account = model::account_id(ctx.state.steam_id);
-        let shots = local::screenshots::list_game(&ctx.local.steam_root, account, u64::from(id));
+        let root = &ctx.local.steam_root;
+        let stale = self.screenshots_cache.get(&id).is_none_or(|(at, _)| at.elapsed() >= std::time::Duration::from_secs(5));
+        if stale {
+            let list = local::screenshots::list_game(root, account, u64::from(id));
+            self.screenshots_cache.insert(id, (std::time::Instant::now(), list));
+        }
+        let shots = &self.screenshots_cache[&id].1;
         if shots.is_empty() {
             return;
         }

@@ -4,7 +4,7 @@
 //! popular and recent posts (`/apps/allcontenthome`). Read-only.
 
 use crate::market::Web;
-pub use parse::{parse_activity, parse_explore};
+pub use parse::{parse_activity, parse_activity_page, parse_explore};
 
 mod parse;
 use model::SteamId;
@@ -143,7 +143,7 @@ pub async fn activity(web: &Web, me: SteamId, start: u64, language: &str) -> Res
     }
     url.query_pairs_mut().append_pair("l", language);
     let body = crate::market::page(web, url.as_str()).await?;
-    parse_activity(&body)
+    parse_activity_page(&body, start > 0)
 }
 
 /// A page of Steam's community-wide feed, or of one game's hub.
@@ -259,6 +259,20 @@ mod status_tests {
         assert_eq!(form[2], ("appid", "0".to_string()));
         assert!(status_request(76561197960265729, "s", "   ", 0).is_err());
         assert!(status_request(0, "s", "hi", 0).is_err());
+    }
+
+    #[test]
+    fn older_activity_page_treats_success_false_as_end_of_feed() {
+        let end = parse_activity_page(r#"{"success":false}"#, true).unwrap();
+        assert!(end.posts.is_empty());
+        assert_eq!(end.next, 0);
+
+        let end_zero = parse_activity_page(r#"{"success":0}"#, true).unwrap();
+        assert!(end_zero.posts.is_empty());
+        assert_eq!(end_zero.next, 0);
+
+        assert!(parse_activity_page(r#"{"success":false}"#, false).is_err());
+        assert!(parse_activity_page("<html>sign in</html>", true).is_err());
     }
 
     #[test]

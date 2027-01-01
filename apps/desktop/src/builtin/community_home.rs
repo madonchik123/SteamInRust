@@ -492,7 +492,11 @@ impl CommunityHome {
                     break;
                 }
                 Some(Err(e)) => {
-                    failed = Some(e.clone());
+                    if start > 0 && shown_days > 0 {
+                        more = false;
+                    } else {
+                        failed = Some(e.clone());
+                    }
                     break;
                 }
                 Some(Ok(feed)) => {
@@ -512,7 +516,7 @@ impl CommunityHome {
             }
         }
         // A quiet week: keep reading back a little further on its own.
-        if !loading && failed.is_none() && more && posts.len() < 6 && self.days < 30 && shown_days >= self.days {
+        if !loading && failed.is_none() && more && posts.len() < 6 && self.days < 14 && shown_days >= self.days {
             self.days += FIRST_DAYS;
             ui.ctx().request_repaint();
         }
@@ -533,7 +537,7 @@ impl CommunityHome {
         }
         if loading {
             w::loading(ui, t, &t!("Loading…"));
-        } else if let Some(e) = failed {
+        } else if let Some(e) = failed.filter(|_| shown_days == 0) {
             if error(ui, t, &e) {
                 self.asked.retain(|k| !k.starts_with("activity:"));
             }

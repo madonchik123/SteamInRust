@@ -171,6 +171,10 @@ STEAMINRUST_PROXY=http://host:port
 
 ---
 
+## Credits
+
+- **JOHYUNG DESIGN** ([GitHub @j0hyung-svg](https://github.com/j0hyung-svg) · [Instagram @j0hyung.svg](https://www.instagram.com/j0hyung.svg/)) — application icon design, UX suggestions, and improvement ideas
+
 ## Support
 
 If you find SteamInRust useful, you can support development on [Boosty](https://boosty.to/32tq).

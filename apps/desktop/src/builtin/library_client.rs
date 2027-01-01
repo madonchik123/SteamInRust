@@ -559,9 +559,26 @@ impl Library {
             return;
         }
         let (size, cols, gap) = self.covers(ui, t);
-        for row in games.chunks(cols) {
+        let row_gap = t.px(24.0);
+        let row_stride = size.y + ui.spacing().item_spacing.y + row_gap;
+        let rows: Vec<&[Entry]> = games.chunks(cols).collect();
+        let clip = ui.clip_rect();
+        let start_y = ui.cursor().top();
+        let preload_margin = clip.height().max(t.px(400.0));
+        let first_vis = (((clip.top() - preload_margin - start_y) / row_stride).floor() as isize).max(0) as usize;
+        let last_vis = (((clip.bottom() + preload_margin - start_y) / row_stride).ceil() as isize).max(0) as usize;
+        let first_vis = first_vis.min(rows.len());
+        let last_vis = last_vis.min(rows.len());
+        if first_vis > 0 {
+            ui.add_space(first_vis as f32 * row_stride);
+        }
+        for row in &rows[first_vis..last_vis] {
             self.cover_row(ui, t, ctx, row, size, gap, Some(self.sort));
-            ui.add_space(t.px(24.0));
+            ui.add_space(row_gap);
+        }
+        let after = rows.len().saturating_sub(last_vis);
+        if after > 0 {
+            ui.add_space(after as f32 * row_stride);
         }
     }
 
