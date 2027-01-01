@@ -100,7 +100,7 @@ jobs:
       - run: cargo test --workspace
       # Reuse the 32-bit Windows DLL built on Windows (avoids Homebrew i686 MinGW unwind mismatch, #229).
       - name: Download steamclient32.dll
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: steamclient32-win
           path: target/prebuilt-win32
