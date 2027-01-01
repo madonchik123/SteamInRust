@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.31.0](https://github.com/madonchik123/SteamInRust/compare/v0.30.1...v0.31.0) (2027-01-01)
+
+
+### New
+
+* credit JOHYUNG DESIGN and fix activity feed ([#360](https://github.com/madonchik123/SteamInRust/issues/360), [#364](https://github.com/madonchik123/SteamInRust/issues/364)) and big library perf ([#365](https://github.com/madonchik123/SteamInRust/issues/365)) ([#370](https://github.com/madonchik123/SteamInRust/issues/370)) ([66776c5](https://github.com/madonchik123/SteamInRust/commit/66776c5e3d61ba88465e392602a79216a71f442a))
+* the Storage page looks like the official client's, and games with an update are marked in the library list ([#369](https://github.com/madonchik123/SteamInRust/issues/369)) ([d8daf83](https://github.com/madonchik123/SteamInRust/commit/d8daf834fe9cd7d6a6f97776dc6302641bfcffbd))
+
+
+### Fixes
+
+* script-started games find Steam, anti-cheat in Unreal games is detected, and game updates show while the app is open ([#368](https://github.com/madonchik123/SteamInRust/issues/368)) ([8cbb27a](https://github.com/madonchik123/SteamInRust/commit/8cbb27ab73d50acb9c00fe2d8ce181ef4c0445fa))
+
 ## [0.30.1](https://github.com/madonchik123/SteamInRust/compare/v0.30.0...v0.30.1) (2026-12-31)
 
 
